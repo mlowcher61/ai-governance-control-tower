@@ -1291,6 +1291,77 @@ Compliance mode with 2555 days (7 years) is documented for production. Recorded 
 were recorded. Two incomplete or unrecorded posture packs (`posture-20261130T161321Z`, `posture-20261130T161657Z`)
 stay under their 30-day retention, then can be deleted. Nothing else depends on them.
 
+## 2026-11-30 - T3.09 OpenTelemetry (P1)
+
+**User direction.** "Don't skip the P1 tasks". The open P1 tasks are done in order before the Stage 3 end-to-end test:
+T3.09, T3.10, then T1.05 and T2.06 (Bedrock Agents Classic).
+
+**Built.**
+- **Platform**: Deploy Platform Services runs the **Red Hat build of OpenTelemetry**:
+  - the Collector (`registry.redhat.io/rhosdt/opentelemetry-collector-rhel9:v0.158.7-1`; OTLP HTTP 4318 and gRPC 4317,
+    memory limiter, batch, health check) exporting to **Tempo** (`rhosdt/tempo-rhel9:rhosdt-3.11.4`, single binary,
+    local storage on a 5 GiB PVC, 30-day retention);
+  - both as plain Deployments, with no operator to install;
+  - NetworkPolicies: AAP job pods and the AO worker to the Collector, the Collector to Tempo, Grafana to Tempo;
+  - a Grafana Tempo data source;
+  - `aigov_telemetry_enabled` (default true).
+- **Traces**: **AI Governance - Export Governance Traces** runs every 15 minutes (schedule as code).
+  - V022 `api.runs_to_trace` offers each run that is done (finished, or no audit event for 30 minutes, because
+    remediation runs have no finish time), with its audit events and the AAP jobs they reference.
+  - The job reads those jobs from the AAP API, and the new filter `otlp_traces` builds **one trace per run**:
+    - trace ID = run ID;
+    - a root span for the run;
+    - one child span per AAP job, with its real start, end and status (failed jobs show as errors);
+    - audit events as span events;
+    - span IDs derived from the IDs, so a run always gives the same trace.
+  - The new role `otel_emit` sends OTLP/HTTP JSON to the Collector. `api.mark_runs_traced` records each export once.
+- **Grafana**: the Audit Explorer shows the **trace of the selected run** (Tempo, hidden `trace_id` variable). Deploy
+  Platform Services' live check:
+  - posts an empty OTLP request to the Collector from the job pod;
+  - checks the Tempo data source health;
+  - opens the latest exported trace through Grafana.
+
+  Contract `trace_export`.
+
+**Decision (design deviation).** Plan section 5 had each governance job emit its own span. The traces are derived after
+each run from the hash-chained audit trail and the AAP job records instead. Reasons:
+- no change to every governance playbook;
+- a job that fails before its last task still appears, with its real status;
+- the past runs could be backfilled;
+- the pipeline is the same, OTLP to the Red Hat Collector to Tempo to Grafana.
+
+Recorded in 13-open-questions §1.2.
+
+**Found and fixed.**
+- ansible-doc could not parse a tuple assignment in the filter (sanity).
+- The live trace check failed before the first export: Grafana returns no column for an empty result.
+- My docs script stopped early but the commit command still ran, so commit c596137 holds only the README and the
+  decisions table. The next commit completes it.
+
+**Tests.**
+- V022 SQL tests:
+  - finished and quiet runs are offered, while a still-active run is not;
+  - audit events and AAP job IDs are included;
+  - export happens once, and marking is idempotent;
+  - grants;
+  - the trace ID.
+- Unit tests (119): nanosecond times (any fraction length or offset), one trace per run with parent links, job names
+  and statuses, events placed on the span that wrote them, determinism, missing AAP jobs.
+- **Local end to end**: the Collector and Tempo (upstream images with the same configuration, rendered from the
+  template), the local database and Grafana. The export playbook ran on ansible-core 2.16, reading real job records
+  from mk6hb's AAP. Tempo returned the trace with the run span and two job spans named after their templates, and the
+  Audit Explorer panel showed it with the jobs' real durations.
+
+**Results on mk6hb.**
+- V022 applied (job 1169). Config as code created the job template and schedule.
+- Deploy Platform Services (job 1172) brought up the Collector and Tempo. Its new check failed before the first
+  export; that was fixed.
+- **Export Governance Traces: all 73 past runs exported** (job 1175: 50 runs, 113 spans, 63 AAP jobs; job 1177: 23
+  runs, 74 spans, 43 AAP jobs). The Collector answered 200.
+- **Deploy Platform Services (job 1179)**: the Collector accepts OTLP from an AAP job pod, the Tempo data source is
+  healthy, and **the latest governance trace opened through Grafana**. All 74 SQL panel queries ran.
+- **Acceptance met**: one trace per governance run, visible in Grafana.
+
 ---
 
 ## Open items (2026-11-23)

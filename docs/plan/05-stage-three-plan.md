@@ -282,6 +282,16 @@ Because the GenAI conventions are still in **Development**, attribute names may 
 - Dashboards are JSON files in `dashboards/json/`, loaded by a `file` provider with `foldersFromFilesStructure: true` and `allowUiUpdates: false` (✅ [Grafana provisioning](https://grafana.com/docs/grafana/latest/administration/provisioning/)). They are delivered as ConfigMaps by the Deploy Platform Services job.
 - **All panels query `reporting.*` views**, never base tables, so the schema can evolve without breaking dashboards.
 
+**As built (T3.09):** Deploy Platform Services runs the Red Hat build of the OpenTelemetry Collector
+(`rhosdt/opentelemetry-collector-rhel9`, OTLP HTTP and gRPC, health check) and Tempo (`rhosdt/tempo-rhel9`, single binary, local storage
+on a PVC, 30-day retention) as plain Deployments, plus NetworkPolicies and a Grafana Tempo data source. The governance-run traces are
+**derived after each run** rather than emitted by every job: **AI Governance - Export Governance Traces** (every 15 minutes, V022
+`api.runs_to_trace` / `api.mark_runs_traced`) reads each finished (or 30-minute-quiet) run with its audit trail and the AAP job records
+it references, and the filter `otlp_traces` builds one trace per run. The trace ID is the run ID; a root span covers the run; each AAP
+job is a child span with its real start, end and status; the audit events are span events. The role `otel_emit` sends OTLP/HTTP JSON
+to the Collector. This needs no change to the governance playbooks, includes jobs that failed early, and backfilled past runs. The
+Audit Explorer shows the trace of the selected run. AI runtime traces from instrumented agents can use the same Collector (OTLP).
+
 ### 6.1 Dashboard: AI Governance — Executive Overview
 
 | Panel | Visualization | View / query basis | Required metric |
