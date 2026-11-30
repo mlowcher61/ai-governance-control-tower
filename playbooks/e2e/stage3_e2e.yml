@@ -422,6 +422,11 @@
                                           ~ (s3_empty | join('; ') or 'none') ~ '; MTTD ' ~ s3_head['Mean time to detect'] | default('no data')
                                           ~ ' min, MTTR ' ~ s3_head['Mean time to remediate'] | default('no data') ~ ' min (job ' ~ s2_job.id ~ ')'}] }}
 
+      rescue:
+        - name: Keep why the acceptance stopped
+          ansible.builtin.set_fact:
+            s3_aborted: "{{ ansible_failed_task.name | default('?') }}: {{ (ansible_failed_result.msg | default('failed') | string)[:400] }}"
+
       always:
         # ---- Teardown --------------------------------------------------------------------------------------------
         - name: Leave the test agent at its baseline (bootstrap user)
@@ -451,19 +456,24 @@
         msg:
           trials: "{{ s3_trials }}"
           results: "{{ s3_results }}"
+          stopped: "{{ s3_aborted | default('no') }}"
 
     - name: Publish the results
       ansible.builtin.set_stats:
         data:
           stage3_results: "{{ s3_results }}"
           stage3_trials: "{{ s3_trials }}"
+          stage3_stopped: "{{ s3_aborted | default('') }}"
         per_host: false
 
     - name: Check every criterion passed
       ansible.builtin.assert:
         that:
+          - s3_aborted is not defined
           - s3_results | length == 7
           - s3_results | rejectattr('passed') | list | length == 0
-        fail_msg: "Failed: {{ s3_results | rejectattr('passed') | map(attribute='criterion') | list }} ({{ s3_results | length }} of 7 ran)"
+        fail_msg: >-
+          Failed: {{ s3_results | rejectattr('passed') | map(attribute='criterion') | list }} ({{ s3_results | length }} of 7 ran);
+          stopped: {{ s3_aborted | default('no') }}
         success_msg: "Stage 3 acceptance: all {{ s3_results | length }} criteria passed."
         quiet: true
