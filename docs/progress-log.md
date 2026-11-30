@@ -1564,6 +1564,93 @@ against AWS. U-14 (whether a DRAFT change reaches aliases on numbered versions) 
 
 ---
 
+## 2026-11-30 - T3.11 Runbooks and enterprise architecture refresh
+
+**Built.**
+- **Twelve runbooks** in `docs/runbooks/` (RB-01 to RB-12), each with Purpose, Trigger, Preconditions, Steps,
+  Verification, Rollback, Audit evidence and a "Dry run" table that says where each step was proven. They are written
+  against the system as built, with the real job templates, variables, defaults and limits.
+- **Back Up Governance Database** (daily 01:30 UTC). It runs `pg_dump` into the volume `governance-db-backups`, writes
+  a SHA-256 file, and records the audit position from the same snapshot (the last audit event the backup contains). It
+  also runs a **full audit hash-chain verification**: the hourly sweep checks only events written since its last
+  intact checkpoint, so a change to an older row was invisible to it. Keeps 14 backups.
+- **Restore Governance Database**:
+  - `drill` (weekly) restores into a scratch database, checks it, and drops it;
+  - `replace` (needs `aigov_restore_confirm: "replace aigov"`) stops the Inventory API and Grafana, restores into a
+    new database and checks it. Only then does it rename the live database to `aigov_replaced_<time>` (kept, never
+    dropped) and record a `db.restored` audit event.
+
+  The checks: the SHA-256, the restore itself, the database grants, the full chain, and the schema version next to the
+  live one.
+- **Token revocation**: Deploy Platform Services with `aigov_rotate_api_jwt_secret: true` replaces the PostgREST
+  signing secret, so every API token stops working at once (RB-09, RB-10).
+- **Profiles**: Publish accepts any reviewed overlay in `policies/overlays/`. A new **production** profile enables
+  remediation with **no automatic actions**. Discover AI Agents takes `aigov_discovery_scopes` from customer.yml
+  (several Regions, RB-03).
+- **Enterprise architecture refresh**: section 11.1 of the Stage 3 plan has the as-built deployment diagram and, for
+  each concern, the next step toward the enterprise design.
+
+**Walkthrough.** The roadmap asks for each runbook to be dry-run by a second engineer. An independent reviewer (a
+fresh agent with no stake in the text) followed every step against the code and found **10 contradictions**. All are
+fixed:
+- an expired approval is recorded `expired` and starts **no** cooldown (the draft said rejected, with a cooldown);
+- removing a Region does **not** mark its agents missing;
+- no dashboard shows pre-state and post-state (the Remediation Evidence Record does);
+- only the Break Glass team may launch Rollback;
+- the AO client secret cannot be rotated from its own job template;
+- the sweep's artifacts are flat;
+- the Stage 1 end-to-end test re-publishes the default profile;
+- Check Inventory checks only the demo agents;
+- "attach before detach" holds only for the managed-policy replacement.
+
+It also found two **code bugs**, both fixed:
+- **a replaced database lost its grants** (`pg_dump` without `--create` carries no database-level ACL; the restore
+  now copies and checks them);
+- **the sweep named the wrong dead-letter queue** in its alerts.
+
+The gaps it listed are now covered too: approvers, finding IDs, Region-scoped remediation, irreversible COMPLIANCE
+mode, the effect of Capture Change Events on the DLQ count, and the step order between RB-09 and RB-11.
+
+**Found while testing.**
+- **A 2.16 lazy-evaluation bug.** The backup Job's name contained `now()` and was passed as an include variable. It
+  was re-templated at every use, so the Job was created under one name and polled under another, and the job waited
+  for its limit with "no pod". A `set_fact` pins the name. The first two "stuck" runs had in fact written their
+  backups.
+- **Diagnostics.** The database jobs now poll the Job and explain a Job that does not finish (pod state and events),
+  instead of waiting for a `Complete` condition that a failed Job never reaches.
+
+**Tests.**
+- **Local PostgreSQL 16** with all migrations:
+  - backup and retention;
+  - drill, and replace after post-backup activity (grants kept, `db.restored` written, the old database kept);
+  - refusals: wrong confirmation, a checksum mismatch, and a broken chain (an audit row altered in the throwaway
+    container only). The full-chain check in the backup reports the broken event.
+- **Contract tests** cover every policy overlay.
+
+**Results on mk6hb.**
+- Backup: 878 audit events, full chain intact (job 1252). Restore drill verified, V023 (job 1254). Replace without the
+  confirmation refused before anything stopped (job 1256).
+- Kill switch (RB-02):
+  - publish `default` (job 1262);
+  - a Plan preview halts with `route_precheck: detect_only`, nothing recorded (job 1264);
+  - the demo profile is back through the generic profile path (job 1266).
+- Token revocation (RB-09, RB-10):
+  - the secret rotated (job 1267);
+  - the old token gets HTTP 401 (job 1269);
+  - tokens re-issued (job 1271), and the same job works again (job 1272);
+  - no scheduled job failed in the window.
+
+**Not run live**, by design or for lack of a second account:
+- a database replace on the cluster (the same script as the local test);
+- external ID rotation;
+- the `production` profile on the demo cluster;
+- a second Region.
+
+**Acceptance**: the runbooks exist and were walked through against the code, with the safe steps drilled live. **The
+peer walkthrough by a second engineer on your team is still open.**
+
+---
+
 ## Open items (2026-11-23)
 
 | Item | Notes |
@@ -1582,3 +1669,8 @@ against AWS. U-14 (whether a DRAFT change reaches aliases on numbered versions) 
 | ServiceNow incident INC0011650 | Opened by the T2.10 test for finding `48d2d805` (MDL-001, missing evidence); close it in ServiceNow when no longer needed |
 | OPA decision IDs | Empty in plan records until OPA decision logging is enabled; the bundle revision identifies the policy version |
 | Workstation `~/.ansible/collections` mock modules | Reinstall the real collections there if other projects need them |
+| Runbook walkthrough by a second engineer | T3.11 acceptance: the runbooks were checked against the code by an independent reviewer and the safe steps drilled live; a person on your team should walk through them |
+| Finding IDs on the dashboards | Several runbooks need a finding ID; the dashboards do not show it (ServiceNow correlation ID, WF-02 input or the Evaluate job artifacts do). A column in *Inventory and Findings* would help (render-check it first) |
+| Multi-account governance | One AWS account per installation; per-scope role credentials (then StackSets) are the next step (RB-03, Stage 3 plan section 11.1) |
+| Off-cluster backups | Backups stay in the governance namespace; production should copy them off the cluster (OADP or object storage) |
+| `CODEOWNERS` for `policies/` | Recommended in RB-01 with branch protection; not added (it names real reviewers) |

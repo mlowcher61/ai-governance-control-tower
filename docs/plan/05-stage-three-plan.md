@@ -514,6 +514,73 @@ flowchart TB
 | ITSM | Notifications | Bi-directional ServiceNow: findings become incidents or changes; approvals optionally mirrored |
 | Scale guidance | < 100 agents | Thousands of agents. Discovery is parallelized per account and Region (AAP slicing or per-scope jobs). Evaluation cost is negligible (OPA is in memory). PostgreSQL sizing is driven by snapshot and audit retention |
 
+### 11.1 As built (T3.11 refresh)
+
+What the POC actually runs, built only from config as code (`aap_config/`, `ao_workflows/`, `playbooks/platform/`,
+CloudFormation in `aws/cloudformation/`), and how each part moves to the enterprise design above. Operating
+procedures are in [docs/runbooks/](../runbooks/README.md).
+
+```mermaid
+flowchart TB
+  subgraph AWS["AWS account (one per installation)"]
+    AGENTS["AI agents<br/>Bedrock AgentCore runtimes<br/>Bedrock Agents Classic"]
+    ROLES["aigov-governance-roles<br/>AIGovDiscoveryRole (read-only)<br/>AIGovRemediationRole (aigov:managed roles only)<br/>AIGovDemoResetRole"]
+    CT["CloudTrail"] --> EB["EventBridge rules<br/>(agent Region + us-east-1 IAM forwarder)"]
+    EB --> SQS["SQS aigov-change-events<br/>+ dead-letter queue"]
+    S3E["S3 evidence bucket<br/>Object Lock"]
+    CW["CloudWatch metrics"]
+  end
+  subgraph OCP["OpenShift"]
+    subgraph AAPNS["AAP 2.7"]
+      CTRL["Automation controller<br/>job templates, schedules,<br/>Reset Demo Environment workflow"]
+      EDA["Event-Driven Ansible<br/>activation: AWS Change Events"]
+    end
+    AO["automation orchestrator<br/>WF-01 assessment, WF-02 remediation,<br/>WF-03 event-driven; approvals; AI steps"]
+    subgraph GOV["Namespace ai-governance (NetworkPolicy default deny)"]
+      OPA["OPA<br/>policies from a ConfigMap,<br/>stamped with the Git commit"]
+      API["PostgREST<br/>Inventory API, one JWT per role"]
+      PG[("PostgreSQL 16<br/>hash-chained audit trail")]
+      BK[("Backup volume<br/>daily pg_dump, weekly drill")]
+      GRAF["Grafana<br/>6 dashboards"]
+      OTEL["OpenTelemetry Collector"] --> TEMPO["Tempo"]
+    end
+  end
+  LLM["LLM (AO integration)"]
+  SNOW["ServiceNow incidents"]
+  GIT["Git repository<br/>policies, registry, config as code"]
+  SQS --> EDA --> CTRL
+  CTRL <--> AO
+  AO --> LLM
+  AO --> OPA
+  CTRL --> OPA
+  CTRL --> API --> PG
+  PG --> BK
+  GRAF --> PG
+  GRAF --> TEMPO
+  CTRL --> OTEL
+  CTRL -->|assume role| ROLES
+  ROLES --> AGENTS
+  CTRL --> CW
+  CTRL --> S3E
+  CTRL --> SNOW
+  GIT --> CTRL
+```
+
+| Concern | As built (POC) | Next step toward the enterprise design |
+|---|---|---|
+| Accounts and Regions | One AWS account per installation; any number of Regions through `aigov_discovery_scopes` (RB-03) | Per-scope role credentials, then StackSets and scopes generated from AWS Organizations |
+| Agent platforms | AgentCore (live) and Bedrock Agents Classic (discovery and remediation; tested from recorded responses and a model-checked stand-in, because the demo account cannot host Classic agents) | Further adapters through the same discovery contract |
+| Change events | CloudTrail → EventBridge (agent Region, plus IAM through a us-east-1 forwarder) → one SQS queue with a dead-letter queue → one EDA activation → WF-03; other Regions covered by the nightly assessment | A central event bus in a security account; one activation per queue |
+| Policy decisions | One OPA pod; policies published from Git by a job that tests them with the server's image and rolls back on a golden-decision mismatch; remediation off unless a reviewed profile is published (RB-01, RB-02) | 3+ replicas, signed bundles from an OCI registry, decision logs to the SIEM (decision IDs are empty until decision logging is on) |
+| Database | PostgreSQL 16 (Red Hat image) StatefulSet with one PVC; forward-only, checksum-verified migrations; daily backup with full audit-chain verification, weekly restore drill, guarded replace that keeps the old database (RB-11) | HA PostgreSQL (operator or managed) with point-in-time recovery; backups copied off the cluster (OADP or object storage) |
+| Inventory API | One PostgREST pod; HS256 JWT per database role (90 days) stored in AAP credentials; revoke-all switch (RB-09, RB-10) | 2+ replicas; tokens from the enterprise identity provider (JWKS) |
+| Workflows and approvals | AO WF-01/02/03; approvals in AO with a 1-hour window, rejection on expiry, owner cannot approve; AO launches jobs as `svc-aigov-ao` | Approver groups and rotas; approvals mirrored into ServiceNow changes |
+| AAP launch guard | Policy-as-code guard (`aap.remediation_guard`) written and connected; enforcement waits for the AAP feature flag (Q-19) | Enable the flag; only the AO service account and break-glass may launch Execute and Rollback |
+| Dashboards and traces | Grafana OSS with a local admin (read-only database role); OpenTelemetry Collector and Tempo (Red Hat builds), one trace per governance run derived from the audit trail | OIDC single sign-on with role mapping; traces to the enterprise observability stack |
+| Evidence | S3 Object Lock, GOVERNANCE mode 30 days in the demo; weekly Posture Report, Control Evidence Pack and Remediation Evidence Records with SHA-256 manifests | COMPLIANCE mode, 7 years; reports in the GRC tool |
+| ITSM | ServiceNow incident per finding for outcomes that need a person; sweep alerts (broken chain, dead letters) | Bi-directional: changes for approved remediations |
+| Scale | 4 demo agents; every job runs on one execution node | Discovery parallelized per account and Region (job slicing or per-scope jobs); PostgreSQL sized for snapshot and audit retention |
+
 ## 12. Stage Three success criteria → verification
 
 | Criterion | Verified by |
