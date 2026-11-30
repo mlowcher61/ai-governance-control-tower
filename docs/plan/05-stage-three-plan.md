@@ -446,6 +446,16 @@ Annual cost =
 
 Every estimated figure is labelled **Estimate** in dashboards and reports, with its assumptions listed.
 
+**As built (T3.10):** inputs are `roi/assumptions.yml` (catalog and structure, no figures) overridden by `aigov_roi_assumptions` in
+customer.yml, loaded into `aigov.roi_assumptions` by **AI Governance - Load ROI Assumptions** (V023 `api.load_roi_assumptions`, registry
+role; unknown keys and negative values refused; audited). `reporting.roi_result` computes, over the last `measurement_window_days`
+(default 90) annualized: labor savings = verified fixes x (manual minutes per fix - review minutes for approved fixes) / 60 x rate
+(approval waiting time is shown as a response time, not counted as work); value adds the optional avoided-incident and license inputs;
+cost = subscription share + infrastructure share + LLM inference (AI explanations x tokens x price) + operating hours x 12 x rate; net,
+ROI and payback; and measured time to detect and remediate against the manual baseline. `reporting.roi_line_items` gives each line with
+its kind (estimate or customer input) and how it is calculated; `reporting.roi_assumptions` lists every input, set or not. Shown in
+the **AI Governance - Value and ROI** dashboard and the Posture Report (`api.roi_estimate`).
+
 ## 10. Operational runbooks
 
 Each runbook is stored in `docs/runbooks/` and follows the template **Purpose → Trigger / symptoms → Preconditions → Steps → Verification → Rollback → Audit evidence**.

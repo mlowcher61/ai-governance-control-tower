@@ -1362,6 +1362,71 @@ Recorded in 13-open-questions §1.2.
   healthy, and **the latest governance trace opened through Grafana**. All 74 SQL panel queries ran.
 - **Acceptance met**: one trace per governance run, visible in Grafana.
 
+## 2026-11-30 - T3.10 ROI model inputs and panel (P1)
+
+**Decision (user, 2026-11-30).** The demo shows **illustrative demo values**, labelled as such:
+- 95 USD per hour;
+- 120 minutes of manual work per fix, 10 minutes of review per approval;
+- 20,000 per year subscription share and 6,000 per year infrastructure;
+- 1,500 tokens per AI explanation at 1.00 per million tokens;
+- 8 hours a month of operating effort;
+- a manual baseline of 84 hours to detect and 72 hours to remediate;
+- a 90-day window.
+
+They are in mk6hb's git-ignored customer.yml. `roi/assumptions.yml` ships the structure without figures.
+
+**Built.**
+- **Migration V023**:
+  - the input catalog (13 inputs, with required and optional marked) and `aigov.roi_assumptions`;
+  - `api.load_roi_assumptions`, registry role. It refuses unknown keys and negative numbers and is audited as
+    `roi.assumptions_loaded`;
+  - views:
+    - `reporting.roi_result`: labor savings, value, cost, net, ROI, payback, measured response times, and the label
+      "estimate" or "estimate (incomplete: missing inputs)";
+    - `reporting.roi_line_items`: 10 lines, each with its kind (estimate or customer input) and how it is calculated;
+    - `reporting.roi_response_times`;
+    - `reporting.roi_assumptions`: every input, set or not;
+  - `api.roi_estimate` for the auditor role.
+- **AI Governance - Load ROI Assumptions**: `roi/assumptions.yml` overridden by `aigov_roi_assumptions`, which config
+  as code passes to the job. Contract `roi_load`.
+- **Dashboard AI Governance - Value and ROI**:
+  - estimate tiles for annual value, annual cost, net, ROI and payback;
+  - the activity measured in the window;
+  - the line items;
+  - response times, automated (measured) against your manual baseline, with the baseline in gray as context;
+  - the inputs table.
+- **Posture Report**: a *Value (estimates)* section with the same lines, ROI and payback, response times and inputs.
+  The live check now also prints the Value tiles.
+
+**Decision (design deviation).** Plan section 9.1 counted approval *dwell time* as human effort. It counts only the
+review allowance per approval; the dwell is shown as a measured response time. Waiting is not work, and counting it
+would make savings negative whenever approvers are slow. Recorded in 13-open-questions §1.2.
+
+**Tests.**
+- V023 SQL tests, with figures computed by hand:
+  - labor 2,247.45, LLM 0.04, operating 9,120, cost 35,120.04, net -32,872.59, ROI -93.6 %, payback 187.5 months;
+  - the incomplete label before any input;
+  - unknown and negative inputs refused;
+  - grants;
+  - the audit event.
+- Report snapshot with the ROI section, and a report without inputs.
+- The loader's Jinja on ansible-core 2.16.
+- Local end to end: the dashboard rendered with the inputs loaded, and fixed for rounded money tiles, a clipped title
+  and a short table. The Posture Report with ROI was generated on 2.16 and its pack verified.
+- All 23 SQL files, panel queries, lint, schema and report tests (217).
+
+**Results on mk6hb.**
+- V023 applied (job 1189). Load ROI Assumptions set 11 inputs with no required input missing (job 1191).
+- Deploy Platform Services: 6 dashboards, 83 panel queries (job 1193; job 1198 with the Value tiles in the headline).
+- Posture Report with the Value section uploaded, verified from S3 and locked (job 1195).
+- **Live estimate**, over the last 90 days annualized:
+  - **3 verified fixes**, all after approval, and about 127 AI explanations;
+  - value **2,119 USD**, cost **35,121 USD** a year, net **-33,002 USD**, **ROI -94 %**, payback about 199 months.
+
+  A 4-agent demo cannot pay back a platform, and the inputs are illustrative; the estimate says so plainly instead of
+  flattering the demo.
+- **Acceptance met**: the ROI panel shows labelled estimates, with every assumption visible.
+
 ---
 
 ## Open items (2026-11-23)
