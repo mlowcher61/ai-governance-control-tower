@@ -73,9 +73,12 @@
         visibility_timeout: 1
       register: aigov_dlq
 
-    - name: Keep the dead-letter count
+    - name: Keep the dead-letter count and the queue name
       ansible.builtin.set_fact:
         aigov_dead_letters: "{{ (aigov_dlq.approximate_messages | default(0)) | int }}"
+        aigov_dlq_name: >-
+          {{ (aigov_events_stack.cloudformation[aigov_events_stack_name].stack_outputs.DeadLetterQueueUrl | default('') | regex_replace('^.*/', ''))
+             or 'aigov-change-events-dlq' }}
 
     - name: Record the dead-letter count for the Operations dashboard (task T3.06)
       when: aigov_dlq is not skipped
@@ -98,7 +101,7 @@
           event:
             event_type: events.dead_letters
             source_ref: "{{ tower_job_id | default(awx_job_id) | default('local') | string }}"
-            details: {count: "{{ aigov_dead_letters | int }}", queue: "{{ aigov_events_stack_name }}-dlq"}
+            details: {count: "{{ aigov_dead_letters | int }}", queue: "{{ aigov_dlq_name }}"}
 
     - name: Alert on a broken audit chain
       when: aigov_sweep.chain.status == 'broken'
@@ -117,7 +120,7 @@
         aigov_alert_key: dead-letters
         aigov_alert_title: "AI governance: {{ aigov_dead_letters }} change event(s) could not be processed"
         aigov_alert_text: >-
-          The queue {{ aigov_events_stack_name }}-dlq holds {{ aigov_dead_letters }} change event(s) that failed 5 times. Inspect
+          The queue {{ aigov_dlq_name }} holds {{ aigov_dead_letters }} change event(s) that failed 5 times. Inspect
           them with AI Governance - Capture Change Events and the EDA activation log.
 
     - name: Build the artifacts

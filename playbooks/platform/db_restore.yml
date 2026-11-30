@@ -9,12 +9,13 @@
 #                                        db.restored audit event; starts the clients again. Needs
 #                                        aigov_restore_confirm: "replace aigov".
 # Checks (both modes): the SHA-256 file matches, the archive restores without error, the audit hash chain is intact from
-# the first event, and the schema has migrations. A failed check refuses the restore and drops the scratch copy.
+# the first event, the schema has migrations, and the database-level grants match the live database (they are not in
+# the archive, so they are copied). A failed check refuses the restore and drops the scratch copy.
 # aigov_restore_file: a backup file name (default: the newest). Audit events written after the backup are NOT in a
 # replaced database (runbook RB-11 says how to account for them); then run Apply Database Migrations and Reconcile and Sweep.
 #
 # Credentials: "OpenShift or Kubernetes API Bearer Token". Artifacts: restore_mode, restore_result, backup_file, chain,
-# audit_events, last_audit_id, last_audit_at, schema_version, replaced_database.
+# audit_events, last_audit_id, last_audit_at, schema_version, live_schema_version, replaced_database.
 - name: AI Governance - restore the governance database
   hosts: localhost
   connection: local
@@ -111,6 +112,7 @@
           last_audit_id: "{{ aigov_dbops_result.last_audit_id | int }}"
           last_audit_at: "{{ aigov_dbops_result.last_audit_at }}"
           schema_version: "{{ aigov_dbops_result.schema_version }}"
+          live_schema_version: "{{ aigov_dbops_result.live_schema_version | default('') }}"
           replaced_database: "{{ aigov_dbops_result.replaced_db | default('') }}"
         per_host: false
 

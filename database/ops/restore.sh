@@ -6,8 +6,10 @@
 #                         as <db>_replaced_<time>), never dropped, and the restored one takes its name. Requires
 #                         RESTORE_CONFIRM="replace <db>". Stop the database clients first (the restore job does).
 #
-# Verification (both modes): the SHA-256 file matches, the archive restores without error, the audit hash chain of the
-# restored copy is intact from the first event (aigov.verify_audit_chain(0)), and the schema has migrations.
+# Verification (both modes): the SHA-256 file matches, the archive restores without error, the live database's
+# database-level grants are copied (they are not in the archive), the audit hash chain of the restored copy is intact
+# from the first event (aigov.verify_audit_chain(0)), and the schema has migrations (the version is reported next to the
+# live one: run Apply Database Migrations after a replace when the backup is older).
 # Connection: libpq variables as the database administrator (PGDATABASE = the live database name).
 # Env: BACKUP_DIR (default /backups), RESTORE_FILE (default: the newest backup), RESTORE_ACTOR (who started it).
 # Last line, read by the job: AIGOV_RESTORE mode=... file=... chain=intact|broken audit_events=<n> last_audit_id=<n>
@@ -40,14 +42,29 @@ owner=$(q -d postgres -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE 
 q -d postgres -c "DROP DATABASE IF EXISTS \"$target\"" -c "CREATE DATABASE \"$target\" OWNER \"${owner:-postgres}\""
 pg_restore --exit-on-error --no-password --dbname="$target" "$dir/$file"
 
+# Database-level grants are not in the archive (pg_dump without --create): copy the live database's, so the restored
+# copy keeps the bootstrap hardening (no PUBLIC access, CONNECT only for the API and Grafana roles).
+if [[ -n "$(q -d postgres -c "SELECT datacl FROM pg_database WHERE datname = '$live' AND datacl IS NOT NULL")" ]]; then
+  q -d postgres -c "REVOKE ALL ON DATABASE \"$target\" FROM PUBLIC"
+  q -d postgres -c "SELECT format('GRANT %s ON DATABASE %I TO %s', a.privilege_type, '$target',
+                      CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
+                    FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = '$live' AND a.grantee <> d.datdba" |
+    while read -r grant; do q -d postgres -c "$grant"; done
+fi
+acl_of() { q -d postgres -c "SELECT coalesce(string_agg(DISTINCT pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY
+           pg_get_userbyid(a.grantee) || ':' || a.privilege_type), 'default') FROM pg_database d LEFT JOIN LATERAL aclexplode(d.datacl) a
+           ON a.grantee <> d.datdba WHERE d.datname = '$1'"; }
+[[ "$(acl_of "$target")" == "$(acl_of "$live")" ]] || { echo "ERROR: the restored database's grants differ from the live database's" >&2; exit 6; }
+
 broken=$(q -d "$target" -c "SELECT count(*) FROM aigov.verify_audit_chain(0)")
 chain=$([[ "$broken" == "0" ]] && echo intact || echo broken)
 read -r events last_id last_at <<< "$(q -d "$target" -F ' ' -c "SELECT count(*), coalesce(max(id), 0),
   coalesce(to_char(max(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '-') FROM aigov.audit_events")"
 version=$(q -d "$target" -c "SELECT coalesce(max(version), '-') FROM aigov.schema_migrations")
+live_version=$(q -d "$live" -c "SELECT coalesce(max(version), '-') FROM aigov.schema_migrations" 2>/dev/null || echo "-")
 agents=$(q -d "$target" -c "SELECT count(*) FROM aigov.ai_agents")
 findings=$(q -d "$target" -c "SELECT count(*) FROM aigov.findings")
-facts="file=$file chain=$chain audit_events=$events last_audit_id=$last_id last_audit_at=$last_at schema_version=$version agents=$agents findings=$findings"
+facts="file=$file chain=$chain audit_events=$events last_audit_id=$last_id last_audit_at=$last_at schema_version=$version live_schema_version=$live_version agents=$agents findings=$findings"
 [[ "$chain" == "intact" && "$version" != "-" ]] || { echo "AIGOV_RESTORE mode=$mode result=refused $facts"; exit 5; }
 
 if [[ "$mode" == "drill" ]]; then
