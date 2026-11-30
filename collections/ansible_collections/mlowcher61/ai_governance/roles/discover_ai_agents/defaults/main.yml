@@ -17,7 +17,9 @@ aigov_governance_run_id: ""
 
 aigov_aws_account_id: ""
 aigov_aws_region: us-west-1
-aigov_discovery_platforms: [aws.bedrock_agentcore_runtime]
+# Both AWS agent platforms by default: Bedrock Agents Classic (maintenance mode since 2026-07-30) still runs in many
+# estates, and listing it where it is unused costs one read-only call per region.
+aigov_discovery_platforms: [aws.bedrock_agentcore_runtime, aws.bedrock_agents_classic]
 
 # Records sent per api.record_discovery call
 aigov_discovery_batch_size: 25
