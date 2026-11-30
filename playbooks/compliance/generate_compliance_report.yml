@@ -73,18 +73,34 @@
           period_start: "{{ aigov_period_start }}"
           period_end: "{{ aigov_period_end }}"
 
+    - name: Keep the evidence
+      ansible.builtin.set_fact:
+        aigov_evidence_raw: "{{ aigov_api_response }}"
+
+    - name: Read the ROI estimate (T3.10)
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+        tasks_from: rpc
+      vars:
+        aigov_api_rpc: roi_estimate
+        aigov_api_body: {}
+
+    - name: Keep the ROI estimate
+      ansible.builtin.set_fact:
+        aigov_roi: "{{ aigov_api_response }}"
+
     - name: Decide the control results and the report metadata
       ansible.builtin.set_fact:
-        aigov_evidence: "{{ aigov_api_response }}"
-        aigov_controls: "{{ aigov_api_response | mlowcher61.ai_governance.control_results(aigov_catalog) }}"
+        aigov_evidence: "{{ aigov_evidence_raw }}"
+        aigov_controls: "{{ aigov_evidence_raw | mlowcher61.ai_governance.control_results(aigov_catalog) }}"
         aigov_report_meta: >-
           {{ {'period_start': aigov_period_start, 'period_end': aigov_period_end,
               'generated_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
               'generator': ('AAP job ' ~ aigov_job_id) if aigov_job_id != 'local' else 'local run',
               'job_ref': aigov_job_id,
-              'bundle_revision': (aigov_api_response.bundle_revisions | map(attribute='revision') | list | last) | default('', true),
-              'chain_status': (aigov_api_response.audit_chain.last | default({}, true)).chain_status | default('', true),
-              'chain_verified_to': (aigov_api_response.audit_chain.last | default({}, true)).verified_to_id | default('', true)} }}
+              'bundle_revision': (aigov_evidence_raw.bundle_revisions | map(attribute='revision') | list | last) | default('', true),
+              'chain_status': (aigov_evidence_raw.audit_chain.last | default({}, true)).chain_status | default('', true),
+              'chain_verified_to': (aigov_evidence_raw.audit_chain.last | default({}, true)).verified_to_id | default('', true)} }}
 
     - name: Create the working directory
       ansible.builtin.tempfile:

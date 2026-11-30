@@ -71,3 +71,27 @@ Top violations:
 | Drift attributed / unattributed | 1 / 1 |
 | Audit chain checks (broken) | 168 (0) |
 | AI usage: invocations, estimated cost | 20, 0.0143 USD (estimate, not a bill) |
+
+## Value (estimates)
+
+> **Estimates**, not a forecast or a bill: your inputs (below) and the activity measured in the last 90
+> days, annualized x 4.056. Status: estimate.
+
+| Line | Annual amount (USD) | Kind | How it is calculated |
+|---|---|---|---|
+| Labor savings | 8862.50 | estimate | annualized verified fixes (6 automatic, 6 after approval in 90 days) x (manual minutes per fix - review minutes for approved fixes) / 60 x hourly rate |
+| Avoided incident cost | not set | customer input | your risk model (optional) |
+| Annual cost | 35120.00 | estimate | sum of the cost lines |
+
+| ROI | Payback |
+|---|---|
+| -74.8 % | 47.6 months |
+
+| Response time | Automated (measured) | Manual (your baseline) |
+|---|---|---|
+| Time to detect | 0.029 h | 84 h |
+| Time to remediate | 1.26 h | 72 h |
+
+Inputs (Illustrative demo assumptions - replace with your baseline):
+- Loaded cost of one hour of security or operations work: 95 currency per hour
+- Optional risk model: expected incident cost avoided per year: not set

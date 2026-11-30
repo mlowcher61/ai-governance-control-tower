@@ -80,3 +80,33 @@ No compliance history in the period.
 | Drift attributed / unattributed | {{ evidence.monitoring.drift_attributed }} / {{ evidence.monitoring.drift_unattributed }} |
 | Audit chain checks (broken) | {{ evidence.audit_chain.checks }} ({{ evidence.audit_chain.broken }}) |
 | AI usage: invocations, estimated cost | {{ evidence.usage.invocations }}, {{ evidence.usage.estimated_cost }} {{ evidence.usage.currency or '' }} (estimate, not a bill) |
+
+## Value (estimates)
+
+{% if roi and roi.result %}
+{% set r = roi.result %}
+> **Estimates**, not a forecast or a bill: your inputs (below) and the activity measured in the last {{ r.window_days }}
+> days, annualized x {{ r.annualization_factor }}. Status: {{ r.label }}.
+
+| Line | Annual amount ({{ r.currency }}) | Kind | How it is calculated |
+|---|---|---|---|
+{% for l in roi.line_items %}
+| {{ l.item }} | {{ '%.2f' | format(l.amount) if l.amount is not none else 'not set' }} | {{ l.kind }} | {{ l.basis }} |
+{% endfor %}
+
+| ROI | Payback |
+|---|---|
+| {{ (r.roi_pct ~ ' %') if r.roi_pct is not none else '-' }} | {{ (r.payback_months ~ ' months') if r.payback_months is not none else '-' }} |
+
+| Response time | Automated (measured) | Manual (your baseline) |
+|---|---|---|
+| Time to detect | {{ (r.automated_detect_hours ~ ' h') if r.automated_detect_hours is not none else '-' }} | {{ (r.manual_detect_hours ~ ' h') if r.manual_detect_hours is not none else 'not set' }} |
+| Time to remediate | {{ (r.automated_remediate_hours ~ ' h') if r.automated_remediate_hours is not none else '-' }} | {{ (r.manual_remediate_hours ~ ' h') if r.manual_remediate_hours is not none else 'not set' }} |
+
+Inputs ({{ r.source or 'source not given' }}):
+{% for a in roi.assumptions %}
+- {{ a.description }}: {{ (a.value ~ ' ' ~ a.unit) if a.value is not none else 'not set' }}
+{% endfor %}
+{% else %}
+No ROI inputs loaded (AI Governance - Load ROI Assumptions).
+{% endif %}

@@ -1162,6 +1162,31 @@
           }
         }
       }
+    },
+    "roi_load": {
+      "title": "AI Governance - Load ROI Assumptions",
+      "type": "object",
+      "required": [
+        "inputs_set",
+        "currency",
+        "missing_required"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "inputs_set": {
+          "$ref": "#/$defs/count"
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "missing_required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

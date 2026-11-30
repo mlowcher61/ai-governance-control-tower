@@ -1,0 +1,86 @@
+{
+  "result": {
+    "currency": "USD",
+    "window_days": 90,
+    "annualization_factor": 4.056,
+    "source": "Illustrative demo assumptions - replace with your baseline",
+    "remediations_automatic": 6,
+    "remediations_after_approval": 6,
+    "ai_explanations": 0,
+    "labor_savings": 8862.5,
+    "avoided_incident_cost": null,
+    "license_consolidation": null,
+    "subscription_share": 20000,
+    "infrastructure": 6000,
+    "llm_inference": 0.0,
+    "operating_effort": 9120,
+    "annual_value": 8862.5,
+    "annual_cost": 35120.0,
+    "automated_remediate_hours": 1.26,
+    "automated_detect_hours": 0.029,
+    "approval_wait_minutes": 12.0,
+    "manual_remediate_hours": 72,
+    "manual_detect_hours": 84,
+    "missing_inputs": null,
+    "net_annual_value": -26257.5,
+    "roi_pct": -74.8,
+    "payback_months": 47.6,
+    "label": "estimate"
+  },
+  "line_items": [
+    {
+      "ord": 1,
+      "category": "value",
+      "item": "Labor savings",
+      "amount": 8862.5,
+      "currency": "USD",
+      "kind": "estimate",
+      "basis": "annualized verified fixes (6 automatic, 6 after approval in 90 days) x (manual minutes per fix - review minutes for approved fixes) / 60 x hourly rate"
+    },
+    {
+      "ord": 2,
+      "category": "value",
+      "item": "Avoided incident cost",
+      "amount": null,
+      "currency": "USD",
+      "kind": "customer input",
+      "basis": "your risk model (optional)"
+    },
+    {
+      "ord": 9,
+      "category": "total",
+      "item": "Annual cost",
+      "amount": 35120.0,
+      "currency": "USD",
+      "kind": "estimate",
+      "basis": "sum of the cost lines"
+    }
+  ],
+  "response_times": [],
+  "assumptions": [
+    {
+      "ord": 1,
+      "key": "loaded_hourly_rate",
+      "category": "value",
+      "unit": "currency per hour",
+      "required": true,
+      "description": "Loaded cost of one hour of security or operations work",
+      "value": 95,
+      "status": "customer input",
+      "source": "Illustrative demo assumptions - replace with your baseline",
+      "updated_at": "2026-11-30T10:37:28+00:00"
+    },
+    {
+      "ord": 4,
+      "key": "avoided_incident_cost_per_year",
+      "category": "value",
+      "unit": "currency per year",
+      "required": false,
+      "description": "Optional risk model: expected incident cost avoided per year",
+      "value": null,
+      "status": "not set",
+      "source": null,
+      "updated_at": null
+    }
+  ]
+}

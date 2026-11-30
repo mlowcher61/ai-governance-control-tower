@@ -27,6 +27,7 @@ from ansible_collections.mlowcher61.ai_governance.plugins.filter.compliance impo
 CATALOG = yaml.safe_load((ROOT / "compliance" / "controls.yml").read_text())
 EVIDENCE = json.loads((HERE / "fixtures" / "evidence.json").read_text())
 RECORD = json.loads((HERE / "fixtures" / "remediation_evidence.json").read_text())
+ROI = json.loads((HERE / "fixtures" / "roi.json").read_text())
 
 
 def to_nice_json(value, indent=4, sort_keys=True):
@@ -49,7 +50,7 @@ REPORT = {"name": "control-evidence-20261128T070000Z", "period_start": "2026-11-
     ("control_evidence_pack.md.j2", "control_evidence_pack.md",
      {"controls": control_results(EVIDENCE, CATALOG), "evidence": EVIDENCE}),
     ("posture_report.md.j2", "posture_report.md",
-     {"controls": control_results(EVIDENCE, CATALOG), "evidence": EVIDENCE,
+     {"controls": control_results(EVIDENCE, CATALOG), "evidence": EVIDENCE, "roi": ROI,
       "control_counts": control_status_counts(control_results(EVIDENCE, CATALOG))}),
     ("remediation_evidence_record.md.j2", "remediation_evidence_record.md", {"record": RECORD}),
 ])
@@ -113,3 +114,13 @@ def test_record_with_minimal_data_renders():
     assert "| Route (OPA) | auto |" in out and "No approval was needed" in out and "not yet (the next hourly" in out
     empty = dict(minimal, remediations=[], audit_events=[])
     assert "## Approvals" in render("remediation_evidence_record.md.j2", report=REPORT, catalog=CATALOG, record=empty)
+
+
+def test_posture_report_labels_the_roi_estimate_and_handles_no_inputs():
+    out = (HERE / "expected" / "posture_report.md").read_text()
+    assert "## Value (estimates)" in out and "**Estimates**, not a forecast or a bill" in out
+    assert "| Labor savings | 8862.50 | estimate |" in out and "| Avoided incident cost | not set | customer input |" in out
+    assert "| -74.8 % | 47.6 months |" in out and "Illustrative demo assumptions" in out
+    empty = render("posture_report.md.j2", report=REPORT, catalog=CATALOG, evidence=EVIDENCE, roi={},
+                   controls=control_results(EVIDENCE, CATALOG), control_counts=control_status_counts(control_results(EVIDENCE, CATALOG)))
+    assert "No ROI inputs loaded" in empty

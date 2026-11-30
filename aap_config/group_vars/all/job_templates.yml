@@ -190,6 +190,15 @@ aigov_discovery_templates:
       aigov_aws_account_id: "{{ aigov_aws_account_id | string }}"
     <<: *aigov_jt_defaults
 
+  - name: AI Governance - Load ROI Assumptions
+    description: "T3.10 - load the ROI model inputs (roi/assumptions.yml + aigov_roi_assumptions from customer.yml); figures shown as estimates"
+    playbook: playbooks/roi/load_roi_assumptions.yml
+    credentials:
+      - AI Governance - Inventory API (registry)
+    extra_vars:
+      aigov_roi_assumptions: "{{ aigov_roi_assumptions | default({}, true) }}"
+    <<: *aigov_jt_defaults
+
   - name: AI Governance - Evaluate Governance Policies
     description: "T1.10 - evaluate every agent with OPA, record decisions and findings, publish sanitized findings for the AI step"
     playbook: playbooks/evaluation/evaluate_policies.yml

@@ -19,6 +19,7 @@
     controls: "{{ aigov_controls }}"
     control_counts: "{{ aigov_controls | mlowcher61.ai_governance.control_status_counts }}"
     record: "{{ aigov_pack.record | default({}) }}"
+    roi: "{{ aigov_roi | default({}) }}"
 
 - name: Write the raw evidence
   ansible.builtin.copy:

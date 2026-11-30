@@ -1,0 +1,28 @@
+---
+# ROI model inputs (task T3.10, docs/plan/05 section 9). These are YOUR baseline figures; this repository ships none.
+#
+# Load ROI Assumptions copies them into the governance database, and the Value and ROI dashboard and the Posture Report
+# compute every money figure as an ESTIMATE from them plus what the governance records measured (the last
+# measurement_window_days, annualized). Set the figures in aap_config/vars/customer.yml as aigov_roi_assumptions (same
+# keys; values there override this file), commit nothing confidential, then run Load ROI Assumptions.
+# Leave a value null when you do not know it: the estimate then says which required inputs are missing.
+currency: USD
+source: ""   # where the figures come from, for example "Finance FY27 rates, security team survey 2026-11"
+assumptions:
+  # value
+  loaded_hourly_rate: null                       # required - loaded cost of one hour of security or operations work
+  baseline_manual_minutes_per_remediation: null  # required - manual effort to investigate and fix one violation
+  review_minutes_per_approval: null              # required - human effort per approval in the automated flow
+  avoided_incident_cost_per_year: null           # optional - your risk model: expected incident cost avoided per year
+  license_consolidation_per_year: null           # optional - tooling no longer needed per year
+  # cost
+  subscription_share_per_year: null              # required - share of the AAP and automation orchestrator subscription
+  infrastructure_per_year: null                  # required - share of OpenShift, PostgreSQL, OPA, Grafana, telemetry
+  llm_tokens_per_explanation: null               # average tokens per AI explanation or recommendation
+  llm_price_per_million_tokens: null             # price per million tokens of the LLM used by automation orchestrator
+  operating_hours_per_month: null                # effort to run the governance platform
+  # response time baseline (compared with the measured times)
+  baseline_manual_detect_hours: null             # manual time to notice a risky change (for example a periodic review)
+  baseline_manual_remediate_hours: null          # manual time from detection to a fix
+  # model
+  measurement_window_days: 90                    # measured activity window, annualized x 365 / window

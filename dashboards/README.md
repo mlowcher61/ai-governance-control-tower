@@ -10,6 +10,7 @@ printed by that job; the admin password is in the Kubernetes Secret `<namespace>
 | **AI Governance - Operations** | The governance team | Open findings, remediations in progress, pending approvals (with how long they have waited; automation orchestrator expires them after 60 minutes), verified and failed remediations, dead-letter events; open findings by severity and age; verified remediations per day; the remediation funnel; AWS change events per day and the event pipeline; configuration drift; recent governance runs |
 | **AI Governance - Agent Detail** | Anyone looking at one agent | One agent (choose it at the top): what discovery and the registry know, compliance and risk, every policy result with its explanation and the controls it covers, risk factors, the execution role's policies, tools and data sources, configuration history and drift, remediations, invocations and the estimated cost per day, and the audit timeline |
 | **AI Governance - Audit Explorer** | Auditors | Audit hash-chain status (last check by Reconcile and Sweep); one governance run (choose it at the top) with every audit event in chain order, actors shown as ⚙️ service, 📜 policy, 🤖 AI, 👤 human; human and AI actions; the policy bundle revisions in use (linked to their Git commits); every chain check; the compliance report packs; and the **OpenTelemetry trace of the selected run** (Tempo) |
+| **AI Governance - Value and ROI** | Leadership, finance | **Estimates** of annual value (labor saved, optional avoided incidents and licenses) and cost (subscription and infrastructure shares, LLM inference, operating effort), net value, ROI and payback; the activity measured in the window; response times against your manual baseline; and every input, set or not. Inputs: `roi/assumptions.yml` (no figures shipped) and `aigov_roi_assumptions` in customer.yml, loaded by **Load ROI Assumptions** |
 | **AI Governance - Inventory and Findings** | Analysts (Stage 1) | The agent list (select an agent to drill down), open findings with the policy and AI explanations, the compliance trend, recent assessment runs |
 
 **Links.** Tables link to the automation orchestrator execution, the AAP job, the Git commit of a policy revision, the
@@ -39,6 +40,7 @@ Reporting views added for Stage 3 (V016, V017 and V018):
 | `reporting.audit_timeline` | Every audit event with agent, finding and a short subject (Audit Explorer) |
 | `reporting.bundle_revisions` | Policy bundle revisions evaluations used, and which are in use |
 | `reporting.agent_resources` | Tools and data sources per agent, with approval of high-risk tools |
+| `reporting.roi_result` / `roi_line_items` / `roi_response_times` / `roi_assumptions` | The ROI estimate (V023): one row of totals, the line items with how each is calculated, response times, and every input |
 | `reporting.trace_exports` | Governance runs exported as OpenTelemetry traces (trace ID = run ID without dashes) |
 | `reporting.usage_daily` / `usage_agent_daily` / `usage_summary_daily` | AI usage from CloudWatch per day (invocations, sessions, errors, tokens, vCPU-hours, GB-hours) and the estimated cost (usage x unit prices; `cost_kind` estimate) |
 

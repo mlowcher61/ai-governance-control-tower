@@ -105,3 +105,20 @@ aigov_evidence_retention_days: 30
 # OpenTelemetry (T3.09). Deploy Platform Services runs the Red Hat build of the OpenTelemetry Collector and Tempo, and
 # Export Governance Traces (every 15 minutes) turns each finished governance run into one trace in Grafana.
 aigov_telemetry_enabled: true
+
+# ROI model (T3.10): your baseline figures, same keys as roi/assumptions.yml (which ships without figures). Run
+# "AI Governance - Load ROI Assumptions" after a change. Every money figure is shown as an estimate.
+aigov_roi_assumptions: {}
+#  currency: USD
+#  source: "<where the figures come from>"
+#  assumptions:
+#    loaded_hourly_rate: <per hour>
+#    baseline_manual_minutes_per_remediation: <minutes>
+#    review_minutes_per_approval: <minutes>
+#    subscription_share_per_year: <per year>
+#    infrastructure_per_year: <per year>
+#    llm_tokens_per_explanation: <tokens>
+#    llm_price_per_million_tokens: <price>
+#    operating_hours_per_month: <hours>
+#    baseline_manual_detect_hours: <hours>
+#    baseline_manual_remediate_hours: <hours>

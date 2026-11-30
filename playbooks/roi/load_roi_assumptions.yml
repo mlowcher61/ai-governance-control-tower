@@ -1,0 +1,66 @@
+---
+# AI Governance - Load ROI Assumptions (task T3.10; docs/plan/05 section 9)
+#
+# Copies the ROI model inputs into the governance database: roi/assumptions.yml (structure, no figures) overridden by
+# aigov_roi_assumptions from aap_config/vars/customer.yml (config as code passes it to this job template). The Value and
+# ROI dashboard and the Posture Report then show every money figure as an estimate, with these inputs listed.
+#
+# Credentials: "AI Governance - Inventory API (registry)". Artifacts: schemas/artifacts.v1.json#/$defs/roi_load.
+- name: AI Governance - load the ROI assumptions
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_roi_assumptions: {}
+  tasks:
+    - name: Check the Inventory API credential (registry)
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+
+    - name: Merge the inputs (customer.yml overrides roi/assumptions.yml)
+      ansible.builtin.set_fact:
+        aigov_roi: >-
+          {{ lookup('ansible.builtin.file', aigov_repo_root ~ '/roi/assumptions.yml') | from_yaml
+             | combine(aigov_roi_assumptions | default({}, true), recursive=true) }}
+
+    - name: Load them
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+        tasks_from: rpc
+      vars:
+        aigov_api_rpc: load_roi_assumptions
+        aigov_api_body:
+          assumptions: "{{ aigov_roi.assumptions }}"
+          source: "{{ aigov_roi.source | default('', true) }}"
+          currency: "{{ aigov_roi.currency | default('USD', true) }}"
+
+    - name: Build the artifacts
+      ansible.builtin.set_fact:
+        aigov_out: >-
+          {{ {'inputs_set': aigov_api_response.inputs_set | int, 'currency': aigov_api_response.currency,
+              'missing_required': ['loaded_hourly_rate', 'baseline_manual_minutes_per_remediation', 'review_minutes_per_approval',
+                                   'subscription_share_per_year', 'infrastructure_per_year']
+                                  | reject('in', aigov_roi.assumptions | dict2items | rejectattr('value', 'none') | map(attribute='key') | list)
+                                  | list} }}
+
+    - name: Check the artifacts against their contract
+      ansible.builtin.assert:
+        that: >-
+          aigov_out | ansible.utils.validate(
+            lookup('ansible.builtin.file', aigov_repo_root ~ '/schemas/bundled/artifacts.v1.json') | from_json
+            | combine({'$ref': '#/$defs/roi_load'}), engine='ansible.utils.jsonschema', draft='2020-12') | length == 0
+        fail_msg: "The result does not match schemas/artifacts.v1.json#/$defs/roi_load: {{ aigov_out }}"
+        quiet: true
+
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: >-
+          {{ aigov_out.inputs_set }} input(s) set ({{ aigov_out.currency }}); source: {{ aigov_roi.source | default('-', true) }}.
+          {{ ('Missing required inputs (the estimate will say so): ' ~ (aigov_out.missing_required | join(', ')))
+             if aigov_out.missing_required else 'All required inputs are set.' }}
+
+    - name: Publish the result
+      ansible.builtin.set_stats:
+        data: "{{ aigov_out }}"
+        per_host: false
