@@ -237,14 +237,14 @@ The configuration-as-code entry points are:
     (structure in [`pricing/model_prices.yml`](pricing/model_prices.yml), which ships without figures). For a demo,
     **AI Governance - Generate Demo Agent Traffic** invokes each demo agent a few times so there is usage to show
     (`aigov_demo_traffic_enabled: true` makes it daily).
-17. **Value and ROI (optional):** put your baseline figures in `aigov_roi_assumptions` in `customer.yml` (keys in
-    [`roi/assumptions.yml`](roi/assumptions.yml)), re-run `configure_aap.yml`, then run **AI Governance - Load ROI Assumptions**. The
-    **Value and ROI** dashboard and the weekly Posture Report show the resulting estimates with every input listed.
 16. **Compliance evidence (Stage 3):** run **AI Governance - Deploy Evidence Bucket** (S3 with Object Lock; set
     `aigov_evidence_lock_mode` and `aigov_evidence_retention_days` in `customer.yml`, compliance mode for production).
     **AI Governance - Generate Compliance Report** then runs every Monday and writes the Posture Report, the Control
     Evidence Pack and a Remediation Evidence Record per remediation run, each with a SHA-256 manifest, to the bucket.
     See [compliance/README.md](compliance/README.md), including how an auditor verifies a pack.
+17. **Value and ROI (optional):** put your baseline figures in `aigov_roi_assumptions` in `customer.yml` (keys in
+    [`roi/assumptions.yml`](roi/assumptions.yml)), re-run `configure_aap.yml`, then run **AI Governance - Load ROI Assumptions**. The
+    **Value and ROI** dashboard and the weekly Posture Report show the resulting estimates with every input listed.
 
 Credentials are entered into AAP (or pulled from your secret manager). **No secrets are ever stored in this repository.**
 
