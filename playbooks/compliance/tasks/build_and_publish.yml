@@ -182,6 +182,18 @@
           verified_to_id: "{{ aigov_report_meta.chain_verified_to }}"
         job_ref: "{{ aigov_report_meta.job_ref }}"
 
+- name: Show what the pack says
+  ansible.builtin.debug:
+    msg: >-
+      {% if aigov_pack.type == 'control_evidence' %}{% for c in aigov_controls %}{{ c.id }} {{ c.status }}{{ ' (' ~ c.exceptions | length ~ ')'
+      if c.exceptions else '' }}{{ ', ' if not loop.last else '' }}{% endfor %}{% elif aigov_pack.type == 'remediation_evidence' %}run
+      {{ aigov_pack.governance_run_id }}: {{ aigov_pack.record.remediations | length }} remediation(s)
+      ({{ aigov_pack.record.remediations | map(attribute='status') | join(', ') }}), {{ aigov_pack.record.chain_proof.events }} audit
+      event(s), hashes valid {{ aigov_pack.record.chain_proof.hashes_valid }}, links valid {{ aigov_pack.record.chain_proof.links_valid }},
+      covered by check {{ (aigov_pack.record.chain_proof.covered_by_check or {}).check_id | default('none yet', true) }}, audit trail
+      complete {{ (aigov_pack.record.completeness or {}).complete | default('n/a', true) }}{% else %}{{ aigov_evidence.inventory.agents }}
+      agents, {{ aigov_evidence.inventory.compliant_pct }} % compliant{% endif %}
+
 - name: Add the pack to the result
   ansible.builtin.set_fact:
     aigov_published: >-
