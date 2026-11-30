@@ -4,13 +4,15 @@
 # pg_dump (custom format) of the governance database into the volume governance-db-backups, with a SHA-256 file, a
 # readability check, and the audit position from the same snapshot (the last audit event the backup contains). Keeps
 # the newest aigov_db_backup_keep backups. Scheduled daily at 01:30 UTC, before the nightly assessment.
+# It also verifies the WHOLE audit hash chain in that snapshot (the hourly sweep checks only events written since its
+# last check) and fails, keeping the backup as evidence, when a link is broken (runbook RB-09).
 #
 # The backups stay in the cluster: they protect against data loss and logical damage, not against losing the cluster.
 # In production, also copy the volume off the cluster (for example with OpenShift API for Data Protection, OADP).
 # Prove a backup can be restored with "AI Governance - Restore Governance Database" (mode drill, the default).
 #
 # Credentials: "OpenShift or Kubernetes API Bearer Token". Artifacts: backup_file, backup_bytes, backup_sha256,
-# backups_kept, audit_events, last_audit_id.
+# backups_kept, audit_events, last_audit_id, audit_chain.
 - name: AI Governance - back up the governance database
   hosts: localhost
   connection: local
@@ -47,7 +49,7 @@
 
     - name: Check the backup was made
       ansible.builtin.assert:
-        that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.file is defined and aigov_dbops_result.sha256 | default('') | length == 64
+        that: aigov_dbops_result.file is defined and aigov_dbops_result.sha256 | default('') | length == 64
         fail_msg: "The backup did not complete: {{ aigov_dbops_log[-5:] }}"
         quiet: true
 
@@ -60,4 +62,14 @@
           backups_kept: "{{ aigov_dbops_result.kept | int }}"
           audit_events: "{{ aigov_dbops_result.audit_events | int }}"
           last_audit_id: "{{ aigov_dbops_result.last_audit_id | int }}"
+          audit_chain: "{{ aigov_dbops_result.chain }}"
         per_host: false
+
+    # The full chain check covers rows the hourly sweep no longer re-reads (it verifies only new events)
+    - name: Fail when the full audit chain verification found a broken link
+      ansible.builtin.assert:
+        that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.chain == 'intact'
+        fail_msg: >-
+          The backup {{ aigov_dbops_result.file }} was made and kept as evidence, but the audit hash chain is broken at
+          event {{ aigov_dbops_result.broken_id }}. Follow runbook RB-09 (docs/runbooks/RB-09-audit-chain-failure.md).
+        quiet: true
