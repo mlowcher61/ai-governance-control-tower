@@ -1197,6 +1197,100 @@ Both are recorded in [13-open-questions §1.2](plan/13-open-questions.md).
   recorded (32 usage, 4 estimates), all 4 agents matched. **Estimated cost 0.0143 USD** for the 20 demo invocations,
   status `priced`, labelled an estimate everywhere.
 
+## 2026-11-30 - T3.08 Compliance control catalog, report generation, evidence bucket
+
+**Decision (user, 2026-11-30, Q-14).** **S3 with Object Lock in governance mode, 30-day retention.** Compliance mode
+cannot be shortened or deleted by anyone, which in a demo account would keep the objects for the full period.
+Compliance mode with 2555 days (7 years) is documented for production. Recorded in
+[13-open-questions](plan/13-open-questions.md) (Q-14 resolved and §1.2).
+
+**Built.**
+- **Control catalog** [`compliance/controls.yml`](../compliance/README.md):
+  - 13 controls: the plan's 12, plus **C13 Approved tools and safety guardrails** for TOOL-001 and GRD-001. TAG-001
+    sits under C02, so every governance policy belongs to a control, which a unit test checks;
+  - each control has an owner, an objective, an evidence rule and indicative NIST AI RMF / ISO/IEC 42001 references,
+    with the disclaimer on every report;
+  - results are decided by the collection filter `control_results`: effective, exceptions, not exercised or no
+    evidence. A policy that is not applicable everywhere counts as not exercised.
+- **Migration V019**:
+  - `api.compliance_evidence(period)` returns every evidence section: inventory, discovery, latest policy results with
+    the library control IDs, findings and exceptions, coverage, trend, MTTD/MTTR, remediations, approvals and approval
+    gaps, chain checks, bundle revisions, monitoring, usage, and the period's remediation runs;
+  - `api.remediation_evidence(run)` returns the record of one run, with every audit event's hash recomputed, its link
+    to the previous event of the whole chain, the chain check that covers it, and `api.audit_completeness`;
+  - `aigov.compliance_reports` with `api.record_compliance_report`, append-only and audited. All of it is for the
+    auditor role only.
+- **AI Governance - Generate Compliance Report** (weekly, Monday 07:00 UTC):
+  - writes the Posture Report, the Control Evidence Pack, and a Remediation Evidence Record per remediation run of the
+    period;
+  - each pack is Markdown plus JSON/CSV evidence and `manifest.json` (SHA-256 of every file);
+  - verifies the pack locally, uploads it, downloads the stored copy and verifies it again against the manifest and its
+    recorded hash, confirms the Object Lock retention, then records it.
+- **Evidence stack `aigov-evidence`** (job **Deploy Evidence Bucket**):
+  - bucket with versioning, Object Lock default retention, encryption, public access blocked and TLS only;
+  - **AIGovEvidenceWriterRole**, which can put and get objects but is denied deleting, changing retention, bypassing
+    governance retention and changing bucket policy or lock settings;
+  - a new credential type with a generated external ID, like the other governance roles.
+- **`scripts/verify_evidence_manifest.py`**: auditors verify a downloaded pack offline. The job uses the same script.
+- The Audit Explorer gained a *Compliance reports* panel. New artifact contract `compliance_report`.
+
+**Found and fixed on the real data.**
+- **WF-02 runs were recorded as assessments (Stage 2 bug, V020).** WF-02 re-assesses first, which created its
+  governance run with the default type `assessment`, and starting the remediation kept that type. The report found no
+  remediation runs, and the dashboards showed the wrong type. `ensure_governance_run` now upgrades assessment to
+  remediation, and the existing runs with remediation actions were reclassified. That column is not part of the audit
+  hash, so the chain is unaffected.
+- **A report changed the trail it documents (V021).** V019 logged `compliance.report_generated` on the run itself, so
+  every report added an event to the run, and the newest event was never yet covered by a chain check. Report events
+  are now logged outside the run, with the run ID in the details, and records leave them out. The events already
+  written stay, because the audit log is append-only.
+- **ansible-core 2.16:**
+  - `find` cannot compute SHA-256, so the job uses `stat`. A local end-to-end run against the test database found
+    this;
+  - the remediation record was a lazy reference that a later API call overwrote. The files were already rendered,
+    so no pack was wrong, but it is now a fact.
+- `amazon.aws.s3_object` reads object tags after an upload, so the writer role gained `s3:GetObjectTagging`.
+  `s3_object_info` returns retention as `object_retention.retention.mode`.
+- A YAML syntax error was pushed once (commit 017e864, a colon in a task name), because a failed lint did not stop the
+  commit command. It was fixed in the next commit (45d8358). Commits now run only after lint and a syntax check pass.
+- A template read an optional OPA field (the route reason) unconditionally. Fixed, with a minimal-record test.
+
+**Tests.**
+- SQL (21 files):
+  - V019: evidence sections on seeded history; the record with approval identity and notes, before and after state,
+    verification and chain proof; report record grants and auditing;
+  - V020: run type upgrade, and other types unchanged;
+  - V021: report events outside the run, and coverage kept.
+- Unit tests (116):
+  - every control rule;
+  - not exercised versus no evidence;
+  - CSV quoting;
+  - manifest entries;
+  - every policy mapped.
+- `compliance/tests`: report snapshots of all three reports from fixed evidence, a record with minimal data, and the
+  verifier on intact and tampered packs. Now in CI.
+- Lint, cfn-lint, sanity, schema examples (201), and the playbook run end to end on ansible-core 2.16 against the
+  local database (upload off).
+
+**Results on mk6hb.**
+- V019, V020 and V021 applied (jobs 1126, 1148, 1159).
+- Bucket `aigov-evidence-505889097019-us-west-1`, governance mode, 30 days (job 1129).
+- **Generate Compliance Report (job 1161), period 2026-11-23 to 2026-11-30: 7 packs**, the Posture Report, the
+  Control Evidence Pack and 5 Remediation Evidence Records. **Every one was verified from S3 against its manifest and
+  locked (GOVERNANCE until 2026-12-30).**
+- Control results: 5 effective (C01 inventory, C07 policy as code, C08 approvals, C10 audit chain, C12 usage), 7 with
+  exceptions (the demo's deliberate violations, one remediation rolled back, unattributed drift), and C13 not
+  exercised (AgentCore links no tools).
+- The 5 records (outcomes verified x2, rolled back, expired, skipped): hashes valid, links valid, covered by a chain
+  check, audit trail complete.
+- Deploy Platform Services (job 1163): 74 panel queries; only the 3 known panels without data.
+- **A3-4 met:** the Control Evidence Pack and the Remediation Evidence Records were generated, and their manifests
+  verify.
+
+**Left in the bucket.** Earlier runs while fixing the job (1132, 1139, 1145, 1150, 1153, 1156) also wrote packs; most
+were recorded. Two incomplete or unrecorded posture packs (`posture-20261130T161321Z`, `posture-20261130T161657Z`)
+stay under their 30-day retention, then can be deleted. Nothing else depends on them.
+
 ---
 
 ## Open items (2026-11-23)
