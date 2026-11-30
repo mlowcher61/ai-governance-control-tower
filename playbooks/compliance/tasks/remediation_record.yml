@@ -9,6 +9,10 @@
     aigov_api_body:
       governance_run_id: "{{ aigov_run_id }}"
 
+- name: Keep the record (a fact, so later Inventory API calls cannot change it)
+  ansible.builtin.set_fact:
+    aigov_record: "{{ aigov_api_response }}"
+
 - name: Build and publish the record
   ansible.builtin.include_tasks: build_and_publish.yml
   vars:
@@ -18,4 +22,4 @@
       template: remediation_evidence_record.md.j2
       report_file: remediation_evidence_record.md
       governance_run_id: "{{ aigov_run_id }}"
-      record: "{{ aigov_api_response }}"
+      record: "{{ aigov_record }}"
