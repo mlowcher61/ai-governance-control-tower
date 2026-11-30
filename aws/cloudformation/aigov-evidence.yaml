@@ -114,6 +114,7 @@ Resources:
                   - s3:GetObjectVersion
                   - s3:GetObjectRetention
                   - s3:GetObjectAttributes
+                  - s3:GetObjectTagging   # amazon.aws.s3_object reads the tags of the object it wrote
                 Resource: !Sub "${EvidenceBucket.Arn}/reports/*"
               - Sid: ListEvidence
                 Effect: Allow
