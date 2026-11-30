@@ -10,6 +10,18 @@ aigov_schedules:
     organization: "{{ aigov_organization }}"
     rrule: "DTSTART:20261128T001500Z RRULE:FREQ=HOURLY;INTERVAL=1"
     enabled: "{{ aigov_schedules_enabled | bool }}"
+  - name: AI Governance - Daily Database Backup
+    description: Backup of the governance database before the nightly assessment (T3.11, runbook RB-11)
+    unified_job_template: AI Governance - Back Up Governance Database
+    organization: "{{ aigov_organization }}"
+    rrule: "DTSTART:20261201T013000Z RRULE:FREQ=DAILY;INTERVAL=1"
+    enabled: "{{ aigov_schedules_enabled | bool }}"
+  - name: AI Governance - Weekly Restore Drill
+    description: Restores the newest backup into a scratch database and verifies it; the live database is untouched (T3.11, RB-11)
+    unified_job_template: AI Governance - Restore Governance Database
+    organization: "{{ aigov_organization }}"
+    rrule: "DTSTART:20261206T014500Z RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=SU"
+    enabled: "{{ aigov_schedules_enabled | bool }}"
   - name: AI Governance - Nightly Assessment
     description: Full discovery and evaluation of every scope (WF-01 in automation orchestrator)
     unified_job_template: AI Governance - Run Nightly Assessment

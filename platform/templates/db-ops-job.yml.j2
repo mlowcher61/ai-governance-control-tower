@@ -1,0 +1,36 @@
+# Runs database/ops/<script> (backup.sh or restore.sh) as the database administrator, with the backup volume mounted
+# at /backups (task T3.11, runbook RB-11). The script and its settings come from the playbook.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ aigov_dbops_job }}
+  namespace: {{ aigov_platform_namespace }}
+  labels: {{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-ops'}) | to_json }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ aigov_dbops_timeout }}
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata:
+      labels: {{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-ops', 'aigov/db-client': 'true'}) | to_json }}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: dbops
+          image: {{ aigov_platform_images.postgresql }}
+          command: [/bin/bash, /ops/{{ aigov_dbops_script }}]
+          env: {{ ([{'name': 'PGHOST', 'value': 'governance-db'}, {'name': 'PGPORT', 'value': '5432'},
+                    {'name': 'PGDATABASE', 'value': aigov_db_name}, {'name': 'PGUSER', 'value': 'postgres'},
+                    {'name': 'PGPASSWORD', 'valueFrom': {'secretKeyRef': {'name': 'governance-db', 'key': 'admin-password'}}},
+                    {'name': 'BACKUP_DIR', 'value': '/backups'}]
+                   + aigov_dbops_env) | to_json }}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+          volumeMounts:
+            - {name: ops, mountPath: /ops, readOnly: true}
+            - {name: backups, mountPath: /backups}
+      volumes:
+        - name: ops
+          configMap: {name: governance-db-ops}
+        - name: backups
+          persistentVolumeClaim: {claimName: governance-db-backups}

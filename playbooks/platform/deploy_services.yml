@@ -8,7 +8,8 @@
 # Credentials: the AAP credential type "OpenShift or Kubernetes API Bearer Token" injects
 # K8S_AUTH_HOST / K8S_AUTH_API_KEY / K8S_AUTH_VERIFY_SSL, which kubernetes.core reads.
 # Secrets (DB passwords, PostgREST JWT secret, Grafana admin) are generated on the first run,
-# kept in Kubernetes Secrets, and never overwritten or printed.
+# kept in Kubernetes Secrets, and never overwritten or printed - except the JWT secret when
+# aigov_rotate_api_jwt_secret=true (revokes every Inventory API token; then run Issue API Tokens).
 #
 # Acceptance checks (the job fails when one is not met):
 #   * all workloads ready; OPA GET /health OK; PostgREST GET /rpc/health OK; Grafana /api/health OK
@@ -106,9 +107,13 @@
               'authenticator-password': lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits']),
               'grafana-password': lookup('ansible.builtin.password', '/dev/null', length=32, chars=['ascii_letters', 'digits'])}
              | combine(aigov_cur[0]) }}
+        # aigov_rotate_api_jwt_secret=true replaces the PostgREST signing secret: every Inventory API token stops working
+        # at once (runbooks RB-09 and RB-10); run Issue API Tokens afterwards to issue new ones.
         aigov_jwt_secret: >-
-          {{ aigov_cur[1]['jwt-secret'] | default(lookup('ansible.builtin.password', '/dev/null', length=64,
-             chars=['ascii_letters', 'digits'])) }}
+          {{ lookup('ansible.builtin.password', '/dev/null', length=64, chars=['ascii_letters', 'digits'])
+             if aigov_rotate_api_jwt_secret | default(false) | bool
+             else aigov_cur[1]['jwt-secret'] | default(lookup('ansible.builtin.password', '/dev/null', length=64,
+                  chars=['ascii_letters', 'digits'])) }}
         aigov_grafana_secret: >-
           {{ {'admin-user': 'admin',
               'admin-password': lookup('ansible.builtin.password', '/dev/null', length=24, chars=['ascii_letters', 'digits'])}

@@ -491,6 +491,9 @@ aigov_platform_templates:
         {{ (aigov_aap_hostname if '://' in aigov_aap_hostname else 'https://' ~ aigov_aap_hostname) | regex_replace('/+$', '') }}
       aigov_dashboard_ao_url: "{{ aigov_ao_url | default('', true) }}"
       aigov_dashboard_repo_url: "{{ aigov_project_scm_url | regex_replace('\\.git$', '') }}"
+      # true revokes every Inventory API token at once (runbooks RB-09, RB-10); then run Issue API Tokens
+      aigov_rotate_api_jwt_secret: false
+    ask_variables_on_launch: true
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Publish Governance Policies
@@ -513,6 +516,29 @@ aigov_platform_templates:
       - "{{ aigov_openshift_credential }}"
     extra_vars:
       aigov_platform_namespace: "{{ aigov_platform_namespace }}"
+    <<: *aigov_jt_defaults
+
+  - name: AI Governance - Back Up Governance Database
+    description: "T3.11 - pg_dump of the governance database into the backup volume, with SHA-256 and the audit position; keeps the newest (RB-11)"
+    playbook: playbooks/platform/db_backup.yml
+    credentials:
+      - "{{ aigov_openshift_credential }}"
+    extra_vars:
+      aigov_platform_namespace: "{{ aigov_platform_namespace }}"
+      aigov_db_backup_keep: "{{ aigov_db_backup_keep | default(14) }}"
+    <<: *aigov_jt_defaults
+
+  - name: AI Governance - Restore Governance Database
+    description: "T3.11 - drill (default): restore a backup into a scratch database and verify it; replace: disaster recovery, keeps the old database (RB-11)"
+    playbook: playbooks/platform/db_restore.yml
+    credentials:
+      - "{{ aigov_openshift_credential }}"
+    ask_variables_on_launch: true
+    extra_vars:
+      aigov_platform_namespace: "{{ aigov_platform_namespace }}"
+      aigov_restore_mode: drill
+      aigov_restore_file: ""
+      aigov_restore_confirm: ""
     <<: *aigov_jt_defaults
 
 # T1.02: Inventory API tokens. Also needs an existing AAP credential of type "Red Hat Ansible Automation

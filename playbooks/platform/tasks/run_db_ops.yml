@@ -1,0 +1,79 @@
+---
+# Run database/ops/<aigov_dbops_script> in a Kubernetes Job (task T3.11, runbook RB-11) and read its result line.
+# Inputs: aigov_dbops_script (backup.sh | restore.sh), aigov_dbops_env (extra env entries), aigov_dbops_job (Job name),
+# aigov_dbops_timeout (seconds), aigov_dbops_marker (AIGOV_BACKUP | AIGOV_RESTORE).
+# Sets aigov_dbops_log (log lines) and aigov_dbops_result (the marker line as a dict).
+- name: Publish the database operation scripts
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: governance-db-ops
+        namespace: "{{ aigov_platform_namespace }}"
+        labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-ops'}) }}"
+      data:
+        backup.sh: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/database/ops/backup.sh', rstrip=false) }}"
+        restore.sh: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/database/ops/restore.sh', rstrip=false) }}"
+
+- name: Make sure the backup volume exists
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: governance-db-backups
+        namespace: "{{ aigov_platform_namespace }}"
+        labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-backups'}) }}"
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: "{{ aigov_db_backup_storage }}"}
+
+- name: "Start the Job - {{ aigov_dbops_script }}"
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ lookup('ansible.builtin.template', aigov_repo_root ~ '/platform/templates/db-ops-job.yml.j2') | ansible.builtin.from_yaml }}"
+
+# Poll instead of waiting for Complete: a failed Job never completes, and the log says why
+- name: Wait until the Job succeeds or fails
+  kubernetes.core.k8s_info:
+    kind: Job
+    namespace: "{{ aigov_platform_namespace }}"
+    name: "{{ aigov_dbops_job }}"
+  register: aigov_dbops_status
+  until: >-
+    (aigov_dbops_status.resources | first).status.succeeded | default(0) | int > 0
+    or (aigov_dbops_status.resources | first).status.failed | default(0) | int > 0
+  retries: "{{ (aigov_dbops_timeout | int / 10) | int }}"
+  delay: 10
+
+- name: Find the Job pod
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ aigov_platform_namespace }}"
+    label_selectors:
+      - "job-name={{ aigov_dbops_job }}"
+  register: aigov_dbops_pods
+
+- name: Read the Job log
+  kubernetes.core.k8s_log:
+    namespace: "{{ aigov_platform_namespace }}"
+    name: "{{ aigov_dbops_pods.resources[0].metadata.name }}"
+  register: aigov_dbops_raw
+  when: aigov_dbops_pods.resources | length > 0
+
+- name: Keep the log and the result line
+  vars:
+    aigov_marker_lines: "{{ (aigov_dbops_raw.log_lines | default([])) | select('match', '^' ~ aigov_dbops_marker ~ ' ') | list }}"
+  ansible.builtin.set_fact:
+    aigov_dbops_log: "{{ aigov_dbops_raw.log_lines | default(['the Job did not start']) }}"
+    aigov_dbops_succeeded: "{{ (aigov_dbops_status.resources | first).status.succeeded | default(0) | int > 0 }}"
+    aigov_dbops_result: >-
+      {{ dict((aigov_marker_lines | last).split(' ')[1:] | map('split', '=', 1)) if aigov_marker_lines else {} }}
+
+- name: Show the Job log
+  ansible.builtin.debug:
+    var: aigov_dbops_log

@@ -1,0 +1,123 @@
+---
+# AI Governance - Restore Governance Database (task T3.11, runbook RB-11)
+#
+#   aigov_restore_mode: drill (default)  restore a backup into a scratch database, check it, drop it. The live database
+#                                        and its clients are untouched. Run it after backups to prove they restore.
+#   aigov_restore_mode: replace          disaster recovery. Stops the Inventory API and Grafana, restores into a new
+#                                        database, checks it, then RENAMES the live database to <db>_replaced_<time>
+#                                        (kept, never dropped) and gives the restored one its name; records a
+#                                        db.restored audit event; starts the clients again. Needs
+#                                        aigov_restore_confirm: "replace aigov".
+# Checks (both modes): the SHA-256 file matches, the archive restores without error, the audit hash chain is intact from
+# the first event, and the schema has migrations. A failed check refuses the restore and drops the scratch copy.
+# aigov_restore_file: a backup file name (default: the newest). Audit events written after the backup are NOT in a
+# replaced database (runbook RB-11 says how to account for them); then run Apply Database Migrations and Reconcile and Sweep.
+#
+# Credentials: "OpenShift or Kubernetes API Bearer Token". Artifacts: restore_mode, restore_result, backup_file, chain,
+# audit_events, last_audit_id, last_audit_at, schema_version, replaced_database.
+- name: AI Governance - restore the governance database
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_platform_namespace: ai-governance
+    aigov_platform_images:
+      postgresql: registry.redhat.io/rhel9/postgresql-16:1-1794513854
+    aigov_db_name: aigov
+    aigov_db_backup_storage: 5Gi
+    aigov_restore_mode: drill
+    aigov_restore_file: ""
+    aigov_restore_confirm: ""
+    aigov_db_clients: [governance-api, grafana]
+    aigov_platform_labels:
+      app.kubernetes.io/part-of: ai-governance
+      app.kubernetes.io/managed-by: ai-governance-control-tower
+  tasks:
+    - name: Check the inputs and the OpenShift credential
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | length > 0
+          - aigov_restore_mode in ['drill', 'replace']
+          - aigov_restore_file | length == 0 or aigov_restore_file is match('^[A-Za-z0-9_.-]+[.]dump$')
+          - aigov_restore_mode == 'drill' or aigov_restore_confirm == 'replace ' ~ aigov_db_name
+        fail_msg: >-
+          Attach the OpenShift credential; aigov_restore_mode is drill or replace; replace also needs
+          aigov_restore_confirm: "replace {{ aigov_db_name }}".
+        quiet: true
+
+    - name: Read the database clients' replicas
+      when: aigov_restore_mode == 'replace'
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ aigov_platform_namespace }}"
+        name: "{{ item }}"
+      loop: "{{ aigov_db_clients }}"
+      register: aigov_clients
+
+    - name: Restore, and start the clients again whatever happens
+      block:
+        - name: Stop the database clients (Inventory API, Grafana)
+          when: aigov_restore_mode == 'replace'
+          kubernetes.core.k8s_scale:
+            kind: Deployment
+            namespace: "{{ aigov_platform_namespace }}"
+            name: "{{ item }}"
+            replicas: 0
+            wait: true
+            wait_timeout: 180
+          loop: "{{ aigov_db_clients }}"
+
+        - name: Restore the backup
+          ansible.builtin.include_tasks: tasks/run_db_ops.yml
+          vars:
+            aigov_dbops_script: restore.sh
+            aigov_dbops_marker: AIGOV_RESTORE
+            aigov_dbops_job: "governance-db-restore-{{ aigov_restore_mode }}-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
+            aigov_dbops_timeout: 1800
+            aigov_dbops_env: >-
+              {{ [{'name': 'RESTORE_MODE', 'value': aigov_restore_mode},
+                  {'name': 'RESTORE_ACTOR', 'value': (awx_user_name | default(tower_user_name) | default('aap')) | string}]
+                 + ([{'name': 'RESTORE_FILE', 'value': aigov_restore_file}] if aigov_restore_file | length > 0 else [])
+                 + ([{'name': 'RESTORE_CONFIRM', 'value': aigov_restore_confirm}] if aigov_restore_mode == 'replace' else []) }}
+      always:
+        - name: Start the database clients again
+          when: aigov_restore_mode == 'replace'
+          kubernetes.core.k8s_scale:
+            kind: Deployment
+            namespace: "{{ aigov_platform_namespace }}"
+            name: "{{ item.item }}"
+            replicas: "{{ (item.resources | first).spec.replicas | default(1, true) }}"
+            wait: true
+            wait_timeout: 300
+          loop: "{{ aigov_clients.results | default([]) }}"
+          loop_control:
+            label: "{{ item.item }}"
+
+    - name: Check the restore result
+      ansible.builtin.assert:
+        that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.result | default('') in ['verified', 'replaced']
+        fail_msg: "The restore did not pass its checks: {{ aigov_dbops_result | default({}) | to_json }} {{ aigov_dbops_log[-5:] }}"
+        quiet: true
+
+    - name: Publish the restore facts
+      ansible.builtin.set_stats:
+        data:
+          restore_mode: "{{ aigov_restore_mode }}"
+          restore_result: "{{ aigov_dbops_result.result }}"
+          backup_file: "{{ aigov_dbops_result.file }}"
+          chain: "{{ aigov_dbops_result.chain }}"
+          audit_events: "{{ aigov_dbops_result.audit_events | int }}"
+          last_audit_id: "{{ aigov_dbops_result.last_audit_id | int }}"
+          last_audit_at: "{{ aigov_dbops_result.last_audit_at }}"
+          schema_version: "{{ aigov_dbops_result.schema_version }}"
+          replaced_database: "{{ aigov_dbops_result.replaced_db | default('') }}"
+        per_host: false
+
+    - name: Say what to do next after a replace
+      when: aigov_restore_mode == 'replace'
+      ansible.builtin.debug:
+        msg:
+          - "The live database was restored from {{ aigov_dbops_result.file }}; the previous one is kept as {{ aigov_dbops_result.replaced_db }}."
+          - "Audit events after ID {{ aigov_dbops_result.last_audit_id }} are only in {{ aigov_dbops_result.replaced_db }} (runbook RB-11)."
+          - Next, run Apply Database Migrations (the backup may predate migrations) and Reconcile and Sweep (chain check).

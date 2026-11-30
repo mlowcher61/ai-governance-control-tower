@@ -1,0 +1,63 @@
+---
+# AI Governance - Back Up Governance Database (task T3.11, runbook RB-11)
+#
+# pg_dump (custom format) of the governance database into the volume governance-db-backups, with a SHA-256 file, a
+# readability check, and the audit position from the same snapshot (the last audit event the backup contains). Keeps
+# the newest aigov_db_backup_keep backups. Scheduled daily at 01:30 UTC, before the nightly assessment.
+#
+# The backups stay in the cluster: they protect against data loss and logical damage, not against losing the cluster.
+# In production, also copy the volume off the cluster (for example with OpenShift API for Data Protection, OADP).
+# Prove a backup can be restored with "AI Governance - Restore Governance Database" (mode drill, the default).
+#
+# Credentials: "OpenShift or Kubernetes API Bearer Token". Artifacts: backup_file, backup_bytes, backup_sha256,
+# backups_kept, audit_events, last_audit_id.
+- name: AI Governance - back up the governance database
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_platform_namespace: ai-governance
+    aigov_platform_images:
+      postgresql: registry.redhat.io/rhel9/postgresql-16:1-1794513854
+    aigov_db_name: aigov
+    aigov_db_backup_keep: 14
+    aigov_db_backup_storage: 5Gi
+    aigov_platform_labels:
+      app.kubernetes.io/part-of: ai-governance
+      app.kubernetes.io/managed-by: ai-governance-control-tower
+  tasks:
+    - name: Check the inputs and the OpenShift credential
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | length > 0
+          - aigov_db_backup_keep | int >= 1
+        fail_msg: Attach the AAP credential of type "OpenShift or Kubernetes API Bearer Token"; aigov_db_backup_keep must be at least 1.
+        quiet: true
+
+    - name: Back up the database
+      ansible.builtin.include_tasks: tasks/run_db_ops.yml
+      vars:
+        aigov_dbops_script: backup.sh
+        aigov_dbops_marker: AIGOV_BACKUP
+        aigov_dbops_job: "governance-db-backup-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
+        aigov_dbops_timeout: 1800
+        aigov_dbops_env:
+          - {name: BACKUP_KEEP, value: "{{ aigov_db_backup_keep | string }}"}
+
+    - name: Check the backup was made
+      ansible.builtin.assert:
+        that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.file is defined and aigov_dbops_result.sha256 | default('') | length == 64
+        fail_msg: "The backup did not complete: {{ aigov_dbops_log[-5:] }}"
+        quiet: true
+
+    - name: Publish the backup facts
+      ansible.builtin.set_stats:
+        data:
+          backup_file: "{{ aigov_dbops_result.file }}"
+          backup_bytes: "{{ aigov_dbops_result.bytes | int }}"
+          backup_sha256: "{{ aigov_dbops_result.sha256 }}"
+          backups_kept: "{{ aigov_dbops_result.kept | int }}"
+          audit_events: "{{ aigov_dbops_result.audit_events | int }}"
+          last_audit_id: "{{ aigov_dbops_result.last_audit_id | int }}"
+        per_host: false
