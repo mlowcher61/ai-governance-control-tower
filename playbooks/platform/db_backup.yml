@@ -41,7 +41,7 @@
         aigov_dbops_script: backup.sh
         aigov_dbops_marker: AIGOV_BACKUP
         aigov_dbops_job: "governance-db-backup-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
-        aigov_dbops_timeout: 1800
+        aigov_dbops_timeout: 900
         aigov_dbops_env:
           - {name: BACKUP_KEEP, value: "{{ aigov_db_backup_keep | string }}"}
 

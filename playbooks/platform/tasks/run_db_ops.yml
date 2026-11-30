@@ -49,6 +49,7 @@
     or (aigov_dbops_status.resources | first).status.failed | default(0) | int > 0
   retries: "{{ (aigov_dbops_timeout | int / 10) | int }}"
   delay: 10
+  failed_when: false  # a Job that does not finish is explained below
 
 - name: Find the Job pod
   kubernetes.core.k8s_info:
@@ -57,6 +58,33 @@
     label_selectors:
       - "job-name={{ aigov_dbops_job }}"
   register: aigov_dbops_pods
+
+- name: Explain a Job that did not finish in time
+  when: >-
+    (aigov_dbops_status.resources | first).status.succeeded | default(0) | int == 0
+    and (aigov_dbops_status.resources | first).status.failed | default(0) | int == 0
+  block:
+    - name: Read the events of the pod and the backup volume
+      kubernetes.core.k8s_info:
+        kind: Event
+        namespace: "{{ aigov_platform_namespace }}"
+      register: aigov_dbops_events
+
+    - name: Fail with the pod state and its events
+      vars:
+        aigov_pod: "{{ aigov_dbops_pods.resources | first | default({}) }}"
+        aigov_names: "{{ [aigov_pod.metadata.name | default('-'), 'governance-db-backups', aigov_dbops_job] }}"
+      ansible.builtin.fail:
+        msg:
+          job: "{{ aigov_dbops_job }} did not finish within {{ aigov_dbops_timeout }} s"
+          pod_phase: "{{ aigov_pod.status.phase | default('no pod') }}"
+          conditions: >-
+            {{ aigov_pod.status.conditions | default([]) | map(attribute='type')
+               | zip(aigov_pod.status.conditions | default([]) | map(attribute='status')) | list }}
+          containers: "{{ aigov_pod.status.containerStatuses | default([]) | map(attribute='state') | list }}"
+          events: >-
+            {{ aigov_dbops_events.resources | selectattr('involvedObject.name', 'in', aigov_names)
+               | map(attribute='message') | list | unique | list }}
 
 - name: Read the Job log
   kubernetes.core.k8s_log:

@@ -74,7 +74,7 @@
             aigov_dbops_script: restore.sh
             aigov_dbops_marker: AIGOV_RESTORE
             aigov_dbops_job: "governance-db-restore-{{ aigov_restore_mode }}-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
-            aigov_dbops_timeout: 1800
+            aigov_dbops_timeout: 900
             aigov_dbops_env: >-
               {{ [{'name': 'RESTORE_MODE', 'value': aigov_restore_mode},
                   {'name': 'RESTORE_ACTOR', 'value': (awx_user_name | default(tower_user_name) | default('aap')) | string}]
