@@ -3,7 +3,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ aigov_dbops_job }}
+  name: {{ aigov_dbops_name }}
   namespace: {{ aigov_platform_namespace }}
   labels: {{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-ops'}) | to_json }}
 spec:

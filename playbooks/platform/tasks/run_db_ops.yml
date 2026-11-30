@@ -3,6 +3,11 @@
 # Inputs: aigov_dbops_script (backup.sh | restore.sh), aigov_dbops_env (extra env entries), aigov_dbops_job (Job name),
 # aigov_dbops_timeout (seconds), aigov_dbops_marker (AIGOV_BACKUP | AIGOV_RESTORE).
 # Sets aigov_dbops_log (log lines) and aigov_dbops_result (the marker line as a dict).
+# Fix the Job name once: an include variable is templated again at every use, and now() would change it
+- name: Fix the Job name
+  ansible.builtin.set_fact:
+    aigov_dbops_name: "{{ aigov_dbops_job }}"
+
 - name: Publish the database operation scripts
   kubernetes.core.k8s:
     state: present
@@ -42,10 +47,11 @@
   kubernetes.core.k8s_info:
     kind: Job
     namespace: "{{ aigov_platform_namespace }}"
-    name: "{{ aigov_dbops_job }}"
+    name: "{{ aigov_dbops_name }}"
   register: aigov_dbops_status
   until: >-
-    (aigov_dbops_status.resources | first).status.succeeded | default(0) | int > 0
+    aigov_dbops_status.resources | length == 0
+    or (aigov_dbops_status.resources | first).status.succeeded | default(0) | int > 0
     or (aigov_dbops_status.resources | first).status.failed | default(0) | int > 0
   retries: "{{ (aigov_dbops_timeout | int / 10) | int }}"
   delay: 10
@@ -56,13 +62,13 @@
     kind: Pod
     namespace: "{{ aigov_platform_namespace }}"
     label_selectors:
-      - "job-name={{ aigov_dbops_job }}"
+      - "job-name={{ aigov_dbops_name }}"
   register: aigov_dbops_pods
 
 - name: Explain a Job that did not finish in time
   when: >-
-    (aigov_dbops_status.resources | first).status.succeeded | default(0) | int == 0
-    and (aigov_dbops_status.resources | first).status.failed | default(0) | int == 0
+    (aigov_dbops_status.resources | first | default({})).status.succeeded | default(0) | int == 0
+    and (aigov_dbops_status.resources | first | default({})).status.failed | default(0) | int == 0
   block:
     - name: Read the events of the pod and the backup volume
       kubernetes.core.k8s_info:
@@ -73,10 +79,10 @@
     - name: Fail with the pod state and its events
       vars:
         aigov_pod: "{{ aigov_dbops_pods.resources | first | default({}) }}"
-        aigov_names: "{{ [aigov_pod.metadata.name | default('-'), 'governance-db-backups', aigov_dbops_job] }}"
+        aigov_names: "{{ [aigov_pod.metadata.name | default('-'), 'governance-db-backups', aigov_dbops_name] }}"
       ansible.builtin.fail:
         msg:
-          job: "{{ aigov_dbops_job }} did not finish within {{ aigov_dbops_timeout }} s"
+          job: "{{ aigov_dbops_name }} did not finish within {{ aigov_dbops_timeout }} s"
           pod_phase: "{{ aigov_pod.status.phase | default('no pod') }}"
           conditions: >-
             {{ aigov_pod.status.conditions | default([]) | map(attribute='type')
@@ -98,7 +104,7 @@
     aigov_marker_lines: "{{ (aigov_dbops_raw.log_lines | default([])) | select('match', '^' ~ aigov_dbops_marker ~ ' ') | list }}"
   ansible.builtin.set_fact:
     aigov_dbops_log: "{{ aigov_dbops_raw.log_lines | default(['the Job did not start']) }}"
-    aigov_dbops_succeeded: "{{ (aigov_dbops_status.resources | first).status.succeeded | default(0) | int > 0 }}"
+    aigov_dbops_succeeded: "{{ (aigov_dbops_status.resources | first | default({})).status.succeeded | default(0) | int > 0 }}"
     aigov_dbops_result: >-
       {{ dict((aigov_marker_lines | last).split(' ')[1:] | map('split', '=', 1)) if aigov_marker_lines else {} }}
 
