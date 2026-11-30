@@ -1651,6 +1651,66 @@ peer walkthrough by a second engineer on your team is still open.**
 
 ---
 
+## 2026-11-30 - T3.12 Stage 3 end-to-end test
+
+**Built.** **AI Governance - Stage 3 End-to-End Test** (`playbooks/e2e/stage3_e2e.yml`) checks every Stage 3 criterion on
+the live platform and records a result for each.
+- **Setup**: reset the demo (default profile, so every WF-02 run a change starts ends `detect_only` and no approval is
+  left waiting), generate demo traffic, and run the nightly assessment.
+- **A3-1**: N trials. In each, the bootstrap user (a "developer", not a governance role, whose changes would be
+  suppressed) grants AdministratorAccess to the compliant agent's role. The IAM-001 finding must open and, after the
+  revoke, close again.
+- **A3-6 / F-20**: the EDA activation is disabled, then a change is made. The event must wait in SQS (counts only;
+  reading messages would push them toward the dead-letter queue) and no finding may appear. After the restart, the
+  finding must open.
+- **A3-2**: the scheduled nightly run, the agents' last sightings, and drift between two discovery runs, one with the
+  admin policy and one without, which the sweep must attribute to the change events.
+- **F-19**: Back Up Governance Database's full chain verification.
+- **A3-4, A3-5, A3-3**: Generate Compliance Report, Collect Usage and Cost, and Deploy Platform Services' live
+  dashboard check. That check now publishes its results as artifacts.
+- **Teardown** restores the agent, the activation and the demo profile. A run that stops still publishes what it
+  gathered.
+
+The result expressions were tested on 2.16 with passing and failing inputs before the first live run.
+
+**First run (job 1284): two defects found.**
+- **The EDA throttle lost changes.** The rulebook throttled each role with `once_within: 2 minutes`. That keeps the
+  first event of a burst and drops the rest, on the stated assumption that "Process Change Event re-reads the current
+  state, so nothing is lost". The revoke, made about 80 s after the grant, was dropped: its finding stayed open. The
+  same flaw works the other way: an escalation made right after another change on the same role would have waited for
+  the nightly assessment. Dropping is safe only while the window is shorter than the time before the first event's
+  re-collection reads AWS (two fresh job pods start first: at least about 35-45 s). The window is now **15 seconds**
+  for all four throttled rules, and the activation was recreated. `once_after` was ruled out from the upstream docs:
+  it passes the collected events to the action instead of one event.
+- **A stale finding stayed open.** WF-02's grant run reassessed live after the revoke and recorded
+  `no_longer_detected`, but **left the finding open**: the reassessment's purpose (`pre_remediation`) never changes
+  findings. F-17 expects the finding resolved; the T2.12 test had checked only the outcome. **V024**: `record_outcome`
+  now resolves the finding when the run's own live reassessment shows the policy passing (SQL tests: resolved; left
+  open when the policy still fails or the evidence is from another run; other outcomes never resolve).
+
+**Second run (job 1316, 41 minutes): every criterion passed.**
+
+| Criterion | Result |
+|---|---|
+| A3-1 change detection latency | Detection in **56-77 s** over 10 trials: P95 **77 s** (limit 300 s), median 67 s. Each revoke closed its finding in 56-78 s |
+| A3-6 event pipeline resilience (F-20) | With the activation off, 1 event waited in SQS and no finding appeared; **44 s** after the restart the finding opened, and it closed after the revoke |
+| A3-2 reconciliation | Scheduled nightly run successful 21.8 h earlier; all 4 agents seen within 26 h; **drift attributed 2, unattributed 0**; chain intact |
+| F-19 audit tamper detection | Whole live chain verified from the first event (1,107 events). Detecting an altered row is proven by the SQL tests and the local backup test, never on the live audit log |
+| A3-4 reporting | Control Evidence Pack with **13 of 13 controls** (5 effective, 7 exceptions, 1 not exercised), verified from the evidence bucket; disclaimer present |
+| A3-5 usage and cost | 72 usage rows for all 4 agents, 60 invocations, estimate priced (0.04 USD); cost panels say "estimated" |
+| A3-3 dashboards | 6 dashboards, 83 panel queries, **0 failed**. Empty only where empty by nature (nothing pending, nothing in progress, AgentCore has no tools). MTTD 1.2 min, MTTR 1166 min |
+
+**Not demonstrated live.**
+- Missing-agent confirmation: it would require deleting a demo agent. It is covered by the SQL tests of
+  `api.reconcile_sweep` and by discovery's scope rule.
+- The event-driven demo with a human approver (demo script Variant B: grant, then WF-03, WF-02, approval in AO,
+  Execute, Verify) needs a person to approve in AO. It is the remaining rehearsal step, and it ran end to end once in
+  T3.03 (jobs 938-954).
+
+**Acceptance met**: A3-1 to A3-6 pass.
+
+---
+
 ## Open items (2026-11-23)
 
 | Item | Notes |
@@ -1669,6 +1729,7 @@ peer walkthrough by a second engineer on your team is still open.**
 | ServiceNow incident INC0011650 | Opened by the T2.10 test for finding `48d2d805` (MDL-001, missing evidence); close it in ServiceNow when no longer needed |
 | OPA decision IDs | Empty in plan records until OPA decision logging is enabled; the bundle revision identifies the policy version |
 | Workstation `~/.ansible/collections` mock modules | Reinstall the real collections there if other projects need them |
+| Demo rehearsal, event-driven variant | Variant B of the demo script (a live AdministratorAccess grant, then WF-03, WF-02, approval in AO, Execute, Verify) needs a human approver; ran once in T3.03; rehearse before a customer demo |
 | Runbook walkthrough by a second engineer | T3.11 acceptance: the runbooks were checked against the code by an independent reviewer and the safe steps drilled live; a person on your team should walk through them |
 | Finding IDs on the dashboards | Several runbooks need a finding ID; the dashboards do not show it (ServiceNow correlation ID, WF-02 input or the Evaluate job artifacts do). A column in *Inventory and Findings* would help (render-check it first) |
 | Multi-account governance | One AWS account per installation; per-scope role credentials (then StackSets) are the next step (RB-03, Stage 3 plan section 11.1) |

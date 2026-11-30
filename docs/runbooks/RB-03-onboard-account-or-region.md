@@ -64,7 +64,7 @@ and (optionally) remediation.
   and Findings* dashboard lists the agents with their Region. (**Check Inventory** checks the four demo agents only:
   use it on the demo account.)
 - For the primary Region: change a tag on an agent; the *Operations* dashboard shows the change event within about
-  a minute.
+  a minute (the Stage 3 test measured 56-77 s from an IAM change to the finding).
 
 ## Rollback
 

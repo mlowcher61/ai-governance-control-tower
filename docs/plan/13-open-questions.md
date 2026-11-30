@@ -92,6 +92,8 @@ Details and evidence are in [../progress-log.md](../progress-log.md).
 | Database backups (T3.11) | **Daily `pg_dump` into an in-cluster volume** (14 kept), weekly restore drill, guarded replace that **renames** the live database instead of dropping it; off-cluster copies (OADP) left to production | Recoverable and provable with no new infrastructure; a replace can always be undone |
 | Full audit-chain check (T3.11) | The **daily backup verifies the whole chain**; the hourly sweep stays incremental | The incremental sweep cannot see a change to an already verified row; a full check once a day closes that without slowing the hourly job |
 | Runbook acceptance (T3.11) | A desk walkthrough against the code by an independent reviewer, plus live drills of the safe steps; **the walkthrough by a second engineer on your team remains open** | The roadmap asks for a peer walkthrough; an automated review is not a person on the team |
+| Event throttle window (T3.12) | **`once_within: 15 seconds`** per resource (was 2 minutes); `once_after` not used | The first event's re-collection reads AWS only after two fresh job pods start (at least about 35-45 s), so a window shorter than that never loses a later change; 2 minutes dropped a revoke and could have delayed an escalation to the nightly run. `once_after` would hand the action a set of events instead of one |
+| Stale finding closure (T3.12, V024) | WF-02's `no_longer_detected` outcome **resolves the finding** when the run's own live reassessment shows the policy passing | F-17 expects the finding resolved; without it the finding stayed open until the next assessment |
 
 ## 2. Assumptions
 

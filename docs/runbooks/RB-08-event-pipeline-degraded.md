@@ -55,5 +55,5 @@ Reconcile and Sweep jobs, and the ServiceNow incident.
 | Step | Where | Result |
 |---|---|---|
 | Events reach EDA within seconds; remediation's own changes suppressed | T3.02/T3.03 on mk6hb | Passed |
-| Activation down, events wait in SQS and are processed after restart (F-20) | Planned for the Stage 3 end-to-end test (T3.12, A3-6) | To be run in T3.12 |
+| Activation down: the event waits in SQS, no finding meanwhile; after the restart the finding opens (44 s) (F-20) | Stage 3 End-to-End Test, job 1316 | Passed |
 | Capture Change Events read-only | mk6hb (T3.01, job 868) | Passed |
