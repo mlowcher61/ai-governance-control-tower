@@ -1,0 +1,21 @@
+---
+# One Remediation Evidence Record (input: aigov_run_id).
+- name: Read the Remediation Evidence Record of the run
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.inventory_api
+    tasks_from: rpc
+  vars:
+    aigov_api_rpc: remediation_evidence
+    aigov_api_body:
+      governance_run_id: "{{ aigov_run_id }}"
+
+- name: Build and publish the record
+  ansible.builtin.include_tasks: build_and_publish.yml
+  vars:
+    aigov_pack:
+      type: remediation_evidence
+      name: "remediation-evidence-{{ aigov_run_id[:8] }}-{{ aigov_stamp }}"
+      template: remediation_evidence_record.md.j2
+      report_file: remediation_evidence_record.md
+      governance_run_id: "{{ aigov_run_id }}"
+      record: "{{ aigov_api_response }}"

@@ -1,0 +1,76 @@
+---
+# AI Governance - Deploy Evidence Bucket (task T3.08; docs/plan/05 section 7.3; decision Q-14)
+#
+# Creates or updates the CloudFormation stack aigov-evidence: an S3 bucket with versioning and Object Lock default
+# retention, plus AIGovEvidenceWriterRole, which can write and read reports but never delete them, change their
+# retention or bypass governance retention. The external ID comes from the credential "AI Governance - AWS Evidence
+# Writer Role" (never from Git).
+#
+# aigov_evidence_lock_mode / aigov_evidence_retention_days come from customer.yml:
+#   GOVERNANCE, 30 days (this deployment's choice): deletable before the end only with s3:BypassGovernanceRetention.
+#   COMPLIANCE, 2555 days (7 years) for production: nobody, including the account root, can delete or shorten it.
+# Object Lock can be strengthened later (GOVERNANCE to COMPLIANCE, longer retention) for new objects; objects already
+# written keep their retention.
+- name: AI Governance - deploy the evidence bucket stack
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_aws_region: us-west-1
+    aigov_evidence_stack_name: aigov-evidence
+    aigov_evidence_template: "{{ playbook_dir }}/../../aws/cloudformation/aigov-evidence.yaml"
+    aigov_evidence_lock_mode: GOVERNANCE
+    aigov_evidence_retention_days: 30
+  tasks:
+    - name: Check the evidence writer credential and the retention settings
+      ansible.builtin.assert:
+        that:
+          - aigov_evidence_writer_external_id | default('') | length >= 16
+          - aigov_evidence_lock_mode in ['GOVERNANCE', 'COMPLIANCE']
+          - aigov_evidence_retention_days | int >= 1
+        fail_msg: >-
+          Attach the credential "AI Governance - AWS Evidence Writer Role" and set aigov_evidence_lock_mode
+          (GOVERNANCE or COMPLIANCE) and aigov_evidence_retention_days (1 or more).
+        quiet: true
+
+    - name: Identify the bootstrap principal that will be trusted by the evidence writer role
+      amazon.aws.aws_caller_info:
+        region: "{{ aigov_aws_region }}"
+      register: aigov_caller
+
+    - name: Resolve the trusted principal ARN (assumed-role sessions cannot be named in a trust policy)
+      ansible.builtin.set_fact:
+        aigov_trusted_principal_arn: >-
+          {{ aigov_caller.arn if ':user/' in aigov_caller.arn else 'arn:aws:iam::' ~ aigov_caller.account ~ ':root' }}
+
+    - name: Deploy the evidence stack
+      amazon.aws.cloudformation:
+        stack_name: "{{ aigov_evidence_stack_name }}"
+        state: present
+        region: "{{ aigov_aws_region }}"
+        template_body: "{{ lookup('ansible.builtin.file', aigov_evidence_template) }}"
+        capabilities:
+          - CAPABILITY_NAMED_IAM
+        template_parameters:
+          TrustedPrincipalArn: "{{ aigov_trusted_principal_arn }}"
+          EvidenceWriterExternalId: "{{ aigov_evidence_writer_external_id }}"
+          LockMode: "{{ aigov_evidence_lock_mode }}"
+          RetentionDays: "{{ aigov_evidence_retention_days | string }}"
+        tags:
+          aigov:component: evidence
+          aigov:managed-by: ai-governance-control-tower
+      register: aigov_evidence_stack
+      no_log: true  # template parameters contain the external ID
+
+    - name: Show the evidence stack outputs
+      ansible.builtin.debug:
+        msg:
+          stack: "{{ aigov_evidence_stack_name }}"
+          changed: "{{ aigov_evidence_stack.changed }}"
+          outputs: "{{ aigov_evidence_stack.stack_outputs }}"
+
+    - name: Publish the evidence stack outputs
+      ansible.builtin.set_stats:
+        data:
+          aigov_evidence_stack_outputs: "{{ aigov_evidence_stack.stack_outputs }}"
+        per_host: false

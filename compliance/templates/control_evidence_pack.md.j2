@@ -1,0 +1,83 @@
+{#- Control Evidence Pack (task T3.08; docs/plan/05 section 8). Inputs: report (meta), controls (control_results),
+    evidence (api.compliance_evidence), catalog (compliance/controls.yml). Standard Jinja2 plus to_nice_json. -#}
+{% set icon = {'effective': 'Effective', 'exceptions': 'Exceptions', 'not_exercised': 'Not exercised', 'no_evidence': 'No evidence'} %}
+# AI Governance - Control Evidence Pack
+
+| | |
+|---|---|
+| Period | {{ report.period_start }} to {{ report.period_end }} (UTC) |
+| Generated | {{ report.generated_at }} by {{ report.generator }} |
+| Report ID | `{{ report.name }}` |
+| Policy bundle in use | {{ report.bundle_revision | default('-', true) }} |
+| Audit chain | {{ report.chain_status | default('not checked', true) }} (verified through event {{ report.chain_verified_to | default('-', true) }}) |
+
+> **{{ catalog.disclaimer | trim }}**
+
+## Summary
+
+| Control | Title | Result | Evidence |
+|---|---|---|---|
+{% for c in controls %}
+| {{ c.id }} | {{ c.title }} | **{{ icon[c.status] }}** | {{ c.summary }} |
+{% endfor %}
+
+Results: **Effective** - the control operated and found no problems. **Exceptions** - the control operated and found
+problems (listed below). **Not exercised** - nothing the control governs happened in the period. **No evidence** - the
+control produced no evidence in the period.
+
+{% for c in controls %}
+## {{ c.id }} {{ c.title }}
+
+- **Result:** {{ icon[c.status] }} - {{ c.summary }}
+- **Objective:** {{ c.objective | trim }}
+- **Owner:** {{ c.owner }}
+- **Evidence produced:** {{ c.produced }}
+- **NIST AI RMF (indicative):** {{ c.nist_ai_rmf | join('; ') }}
+- **ISO/IEC 42001 Annex A (indicative):** {{ c.iso_42001 | join('; ') }}
+{% if c.policies %}
+- **Automated tests:** {{ c.policies | join(', ') }} (latest result for every agent)
+{% endif %}
+{% if c.library_controls %}
+- **Policy library controls cited by the results:** {{ c.library_controls | join(', ') }}
+{% endif %}
+
+| Figure | Value |
+|---|---|
+{% for k, v in c.figures | dictsort %}
+| {{ k | replace('_', ' ') }} | {{ v if v is not none else '-' }} |
+{% endfor %}
+
+{% if c.exceptions %}
+Exceptions:
+
+{% for e in c.exceptions %}
+- {{ e }}
+{% endfor %}
+{% else %}
+Exceptions: none.
+{% endif %}
+
+{% endfor %}
+## Exceptions and risk acceptance
+
+{% if evidence.findings.exceptions %}
+| Finding | Agent | Policy | Status | Severity | Since |
+|---|---|---|---|---|---|
+{% for f in evidence.findings.exceptions %}
+| `{{ f.finding_id }}` | {{ f.agent }} | {{ f.policy_id }} | {{ f.status | replace('_', ' ') }} | {{ f.severity }} | {{ f.since }} |
+{% endfor %}
+{% else %}
+No finding is risk-accepted or suppressed.
+{% endif %}
+
+## Raw evidence in this pack
+
+| File | Contents |
+|---|---|
+| `evidence.json` | Everything the control results were decided from (api.compliance_evidence for the period) |
+| `controls.csv` | One row per control: result, summary, exceptions |
+| `policy_results.csv` | Latest result counts per policy, with failing and undecided agents |
+| `manifest.json` | SHA-256 of every file; verify with `scripts/verify_evidence_manifest.py` |
+
+The evidence is reproducible from the governance inventory, the hash-chained audit log, the policy bundle revision and
+the Git history of this repository.

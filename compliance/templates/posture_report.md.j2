@@ -1,0 +1,82 @@
+{#- AI Governance Posture Report (task T3.08; docs/plan/05 section 8). Inputs: report, evidence, controls, catalog. -#}
+{% set inv = evidence.inventory %}
+# AI Governance - Posture Report
+
+| | |
+|---|---|
+| Period | {{ report.period_start }} to {{ report.period_end }} (UTC) |
+| Generated | {{ report.generated_at }} by {{ report.generator }} |
+| Report ID | `{{ report.name }}` |
+
+> **{{ catalog.disclaimer | trim }}**
+
+## Headline
+
+| Measure | Value |
+|---|---|
+| AI agents in the inventory | {{ inv.agents }} |
+| Compliant | {{ inv.compliant }} ({{ inv.compliant_pct if inv.compliant_pct is not none else '-' }} %) |
+| Noncompliant | {{ inv.noncompliant }} |
+| Unknown (evidence missing) | {{ inv.unknown }} |
+| Not evaluated | {{ inv.not_evaluated }} |
+| Unregistered (shadow) agents | {{ inv.unregistered }}{{ (' - ' ~ (inv.unregistered_agents | join(', '))) if inv.unregistered_agents else '' }} |
+| Evidence coverage | {{ evidence.coverage.coverage_pct if evidence.coverage and evidence.coverage.coverage_pct is not none else '-' }} % |
+| Mean time to detect (event-detected findings) | {{ evidence.mttd.mean_minutes if evidence.mttd.mean_minutes is not none else '-' }} min ({{ evidence.mttd.findings }} finding(s)) |
+| Mean time to remediate (verified fixes) | {{ evidence.mttr.mean_minutes if evidence.mttr.mean_minutes is not none else '-' }} min ({{ evidence.mttr.remediated }} fix(es)) |
+| Open approvals | {{ evidence.remediations.pending_approvals }} |
+| Controls | {% for s, n in control_counts | dictsort %}{{ s | replace('_', ' ') }} {{ n }}{{ ', ' if not loop.last else '' }}{% endfor %} |
+
+## Risk distribution
+
+| Critical | High | Medium | Low | Not evaluated |
+|---|---|---|---|---|
+| {{ inv.by_risk.critical }} | {{ inv.by_risk.high }} | {{ inv.by_risk.medium }} | {{ inv.by_risk.low }} | {{ inv.by_risk.not_evaluated }} |
+
+## Open findings
+
+| Critical | High | Medium | Low |
+|---|---|---|---|
+| {{ evidence.findings.open_by_severity.critical }} | {{ evidence.findings.open_by_severity.high }} | {{ evidence.findings.open_by_severity.medium }} | {{ evidence.findings.open_by_severity.low }} |
+
+Opened in the period: {{ evidence.findings.opened_in_period }}. Resolved in the period: {{ evidence.findings.resolved_in_period }}{% if evidence.findings.resolved_by_resolution %} ({% for k, v in evidence.findings.resolved_by_resolution | dictsort %}{{ k | replace('_', ' ') }} {{ v }}{{ ', ' if not loop.last else '' }}{% endfor %}){% endif %}.
+
+{% if evidence.findings.top_policies %}
+Top violations:
+
+| Policy | Open violations |
+|---|---|
+{% for p in evidence.findings.top_policies %}
+| {{ p.policy_id }} | {{ p.open }} |
+{% endfor %}
+{% endif %}
+
+## Agents
+
+| Agent | Platform | Compliance | Risk | Score | Owner | Registration | Open findings |
+|---|---|---|---|---|---|---|---|
+{% for a in inv.agents_list %}
+| {{ a.name }} | {{ a.platform }} | {{ a.compliance }} | {{ a.risk }} | {{ a.score if a.score is not none else '-' }} | {{ a.owner or '-' }} | {{ a.registration }} | {{ a.open_findings }} |
+{% endfor %}
+
+## Trend
+
+{% if evidence.trend %}
+| Day | Agents | Compliant % | Noncompliant | Source |
+|---|---|---|---|---|
+{% for d in evidence.trend %}
+| {{ d.day }} | {{ d.agents }} | {{ d.compliant_pct if d.compliant_pct is not none else '-' }} | {{ d.noncompliant }} | {{ d.source }} |
+{% endfor %}
+{% else %}
+No compliance history in the period.
+{% endif %}
+
+## Remediation and monitoring
+
+| Measure | Value |
+|---|---|
+| Remediations created (by status) | {% for k, v in evidence.remediations.by_status | dictsort %}{{ k | replace('_', ' ') }} {{ v }}{{ ', ' if not loop.last else '' }}{% else %}none{% endfor %} |
+| Approval decisions | {{ evidence.approvals | length }} |
+| AWS change events (mapped) | {{ evidence.monitoring.change_events.received }} ({{ evidence.monitoring.change_events.mapped }}) |
+| Drift attributed / unattributed | {{ evidence.monitoring.drift_attributed }} / {{ evidence.monitoring.drift_unattributed }} |
+| Audit chain checks (broken) | {{ evidence.audit_chain.checks }} ({{ evidence.audit_chain.broken }}) |
+| AI usage: invocations, estimated cost | {{ evidence.usage.invocations }}, {{ evidence.usage.estimated_cost }} {{ evidence.usage.currency or '' }} (estimate, not a bill) |

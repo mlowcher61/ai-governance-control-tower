@@ -1,0 +1,309 @@
+{
+  "period": {
+    "start": "2026-11-21T00:00:00+00:00",
+    "end": "2026-11-28T00:00:00+00:00"
+  },
+  "generated_at": "2026-11-28T07:00:00+00:00",
+  "inventory": {
+    "agents": 4,
+    "compliant": 1,
+    "noncompliant": 2,
+    "unknown": 1,
+    "not_evaluated": 0,
+    "unregistered": 1,
+    "compliant_pct": 25.0,
+    "by_risk": {
+      "critical": 1,
+      "high": 0,
+      "medium": 0,
+      "low": 3,
+      "not_evaluated": 0
+    },
+    "unregistered_agents": [
+      "quick_helper_bot"
+    ],
+    "agents_list": [
+      {
+        "name": "quick_helper_bot",
+        "platform": "aws.bedrock_agentcore_runtime",
+        "compliance": "noncompliant",
+        "risk": "critical",
+        "score": 100,
+        "owner": null,
+        "registration": "unregistered",
+        "open_findings": 7
+      },
+      {
+        "name": "hr_faq_agent",
+        "platform": "aws.bedrock_agentcore_runtime",
+        "compliance": "noncompliant",
+        "risk": "low",
+        "score": 10,
+        "owner": "HR Digital",
+        "registration": "registered",
+        "open_findings": 1
+      },
+      {
+        "name": "payments_dispute_assistant",
+        "platform": "aws.bedrock_agentcore_runtime",
+        "compliance": "compliant",
+        "risk": "low",
+        "score": 20,
+        "owner": "Payments ML",
+        "registration": "registered",
+        "open_findings": 0
+      },
+      {
+        "name": "research_runtime",
+        "platform": "aws.bedrock_agentcore_runtime",
+        "compliance": "unknown",
+        "risk": "low",
+        "score": 5,
+        "owner": "Research Lab",
+        "registration": "registered",
+        "open_findings": 1
+      }
+    ]
+  },
+  "discovery": {
+    "runs": 7,
+    "succeeded": 7,
+    "partial": 0,
+    "failed": 0,
+    "last_run_at": "2026-11-27T02:01:10+00:00",
+    "snapshots": 3
+  },
+  "policy_results": [
+    {
+      "policy_id": "AIGOV-IAM-001",
+      "pass": 3,
+      "fail": 1,
+      "unknown": 0,
+      "not_applicable": 0,
+      "error": 0,
+      "failing_agents": [
+        "quick_helper_bot"
+      ],
+      "unknown_agents": [],
+      "library_controls": [
+        "CIS-AWS-v7:7.1.3",
+        "NIST-AI-RMF:MANAGE-2.4"
+      ],
+      "last_evaluated_at": "2026-11-27T02:03:00+00:00"
+    },
+    {
+      "policy_id": "AIGOV-IAM-002",
+      "pass": 4,
+      "fail": 0,
+      "unknown": 0,
+      "not_applicable": 0,
+      "error": 0,
+      "failing_agents": [],
+      "unknown_agents": [],
+      "library_controls": [
+        "CIS-AWS-v7:7.1.3"
+      ],
+      "last_evaluated_at": "2026-11-27T02:03:00+00:00"
+    },
+    {
+      "policy_id": "AIGOV-MDL-001",
+      "pass": 2,
+      "fail": 0,
+      "unknown": 2,
+      "not_applicable": 0,
+      "error": 0,
+      "failing_agents": [],
+      "unknown_agents": [
+        "quick_helper_bot",
+        "research_runtime"
+      ],
+      "library_controls": [
+        "CIS-AWS-v7:7.1.4"
+      ],
+      "last_evaluated_at": "2026-11-27T02:03:00+00:00"
+    },
+    {
+      "policy_id": "AIGOV-REG-001",
+      "pass": 3,
+      "fail": 1,
+      "unknown": 0,
+      "not_applicable": 0,
+      "error": 0,
+      "failing_agents": [
+        "quick_helper_bot"
+      ],
+      "unknown_agents": [],
+      "library_controls": [
+        "NIST-AI-RMF:GOVERN-1.6"
+      ],
+      "last_evaluated_at": "2026-11-27T02:03:00+00:00"
+    },
+    {
+      "policy_id": "AIGOV-TOOL-001",
+      "pass": 0,
+      "fail": 0,
+      "unknown": 0,
+      "not_applicable": 4,
+      "error": 0,
+      "failing_agents": [],
+      "unknown_agents": [],
+      "library_controls": [],
+      "last_evaluated_at": "2026-11-27T02:03:00+00:00"
+    }
+  ],
+  "findings": {
+    "open_by_severity": {
+      "critical": 1,
+      "high": 5,
+      "medium": 3,
+      "low": 0
+    },
+    "top_policies": [
+      {
+        "policy_id": "AIGOV-RSK-001",
+        "open": 2
+      },
+      {
+        "policy_id": "AIGOV-IAM-001",
+        "open": 1
+      }
+    ],
+    "opened_in_period": 3,
+    "resolved_in_period": 2,
+    "resolved_by_resolution": {
+      "remediated": 1,
+      "demo_reset": 1
+    },
+    "exceptions": [
+      {
+        "finding_id": "6f1c0000-0000-4000-8000-000000000101",
+        "agent": "research_runtime",
+        "policy_id": "AIGOV-TAG-001",
+        "status": "risk_accepted",
+        "severity": "medium",
+        "since": "2026-11-20T02:03:00+00:00"
+      }
+    ]
+  },
+  "coverage": {
+    "decided": 38,
+    "unknown": 2,
+    "total": 40,
+    "coverage_pct": 95.0
+  },
+  "trend": [
+    {
+      "day": "2026-11-26",
+      "agents": 4,
+      "compliant_pct": 25.0,
+      "noncompliant": 2,
+      "source": "assessments"
+    },
+    {
+      "day": "2026-11-27",
+      "agents": 4,
+      "compliant_pct": 25.0,
+      "noncompliant": 2,
+      "source": "snapshot"
+    }
+  ],
+  "mttd": {
+    "findings": 1,
+    "mean_minutes": 3.2,
+    "max_minutes": 3.2
+  },
+  "mttr": {
+    "remediated": 1,
+    "mean_minutes": 41.5,
+    "automatic": 0,
+    "automatic_mean_minutes": null,
+    "after_approval": 1,
+    "after_approval_mean_minutes": 41.5
+  },
+  "remediations": {
+    "by_status": {
+      "verified": 1,
+      "expired": 1
+    },
+    "executed": [
+      {
+        "remediation_id": "7a2c0000-0000-4000-8000-000000000201",
+        "agent": "payments_dispute_assistant",
+        "policy_id": "AIGOV-IAM-001",
+        "action": "iam_replace_managed_policy",
+        "status": "verified",
+        "route": "approval",
+        "decided_by": "approver@example.com",
+        "created_at": "2026-11-27T18:01:00+00:00",
+        "updated_at": "2026-11-27T18:42:30+00:00",
+        "governance_run_id": "8b3d0000-0000-4000-8000-000000000301"
+      }
+    ],
+    "pending_approvals": 0
+  },
+  "approvals": [
+    {
+      "remediation_id": "7a2c0000-0000-4000-8000-000000000201",
+      "kind": "remediation",
+      "decision": "approved",
+      "decided_by": "approver@example.com",
+      "decided_at": "2026-11-27T18:20:00+00:00",
+      "notes": "Remove AdministratorAccess",
+      "agent": "payments_dispute_assistant",
+      "policy_id": "AIGOV-IAM-001"
+    }
+  ],
+  "approval_gaps": [],
+  "audit_chain": {
+    "checks": 168,
+    "intact": 168,
+    "broken": 0,
+    "events_in_period": 420,
+    "last": {
+      "chain_status": "intact",
+      "verified_to_id": 1530,
+      "last_checked_at": "2026-11-28T06:15:02+00:00"
+    }
+  },
+  "bundle_revisions": [
+    {
+      "revision": "9f2e8d1",
+      "evaluations": 31,
+      "first_used_at": "2026-11-21T02:03:00+00:00",
+      "last_used_at": "2026-11-27T02:03:00+00:00",
+      "is_commit": true
+    }
+  ],
+  "monitoring": {
+    "change_events": {
+      "received": 40,
+      "mapped": 9,
+      "ignored": 29,
+      "suppressed": 2,
+      "reassessments": 3
+    },
+    "drift_attributed": 1,
+    "drift_unattributed": 1,
+    "unattributed_agents": [
+      "quick_helper_bot"
+    ],
+    "sweeps": 168,
+    "dead_letters": 0
+  },
+  "usage": {
+    "days": 1,
+    "invocations": 20,
+    "sessions": 4,
+    "estimated_cost": 0.0143,
+    "currency": "USD"
+  },
+  "remediation_runs": [
+    {
+      "governance_run_id": "8b3d0000-0000-4000-8000-000000000301",
+      "started_at": "2026-11-27T18:00:30+00:00",
+      "finished_at": "2026-11-27T18:43:00+00:00",
+      "status": "succeeded",
+      "remediations": 1
+    }
+  ]
+}

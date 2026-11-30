@@ -1,0 +1,139 @@
+---
+# Technical control catalog of the AI Governance Control Tower (task T3.08; docs/plan/05 section 7.2).
+#
+# Each control has an owner, an automated evidence rule (how Generate Compliance Report decides the control's result
+# from the evidence of the period) and indicative framework references. Rules:
+#   inventory       discovery ran and every agent was evaluated
+#   policies        the latest result of each listed policy for every agent (fail or unknown = exception)
+#   policy_as_code  every evaluation used a policy bundle published from a Git commit
+#   approvals       every remediation OPA sent to approval has a recorded human decision
+#   remediation     every executed remediation was verified
+#   audit_chain     the audit hash chain was checked and found intact
+#   monitoring      change events and drift were watched; no unattributed drift or dead letters
+#   usage           usage was collected
+# Results: effective, exceptions (the control found problems), not_exercised (nothing happened that it governs),
+# no_evidence (the control produced no evidence in the period).
+#
+# The framework references are INDICATIVE, at function/category level for NIST AI RMF and Annex A control-area level for
+# ISO/IEC 42001. Your compliance team must review them against the official texts (the ISO wording needs a licensed copy).
+version: 1
+disclaimer: >-
+  This report is technical evidence produced by automated controls. It supports, but does not replace, an assessment
+  against the frameworks referenced: it does not certify compliance or show that any framework is fully met. Framework
+  references are indicative and must be reviewed by your compliance team against the official texts.
+frameworks:
+  nist_ai_rmf: NIST AI Risk Management Framework 1.0 (NIST AI 100-1) and the Generative AI Profile (NIST AI 600-1)
+  iso_42001: ISO/IEC 42001:2023 Annex A
+controls:
+  - id: AIGOV-C01
+    title: Automated AI agent inventory with history
+    owner: AI platform owner
+    objective: Every AI agent in the governed cloud accounts is discovered, recorded with its configuration history, and evaluated.
+    rule: inventory
+    produced: Discovery runs, agent snapshots, evaluation coverage
+    nist_ai_rmf: ["GOVERN 1.6 (inventory of AI systems)", "MAP 1"]
+    iso_42001: ["A.4 Resources for AI systems", "A.6 AI system life cycle"]
+  - id: AIGOV-C02
+    title: Accountable ownership for production agents
+    owner: AI governance lead
+    objective: >-
+      Every agent is registered, every production agent has an approved owner, and agents carry the governance tags
+      (owner, environment, data classification, cost center).
+    rule: policies
+    policies: [AIGOV-REG-001, AIGOV-OWN-001, AIGOV-TAG-001]
+    produced: REG-001, OWN-001 and TAG-001 results; registry history in Git
+    nist_ai_rmf: ["GOVERN 2 (roles and responsibilities)"]
+    iso_42001: ["A.3 Internal organization"]
+  - id: AIGOV-C03
+    title: Risk assessment required before production
+    owner: AI risk manager
+    objective: A production agent has a current risk assessment recorded in its registration.
+    rule: policies
+    policies: [AIGOV-RSK-001]
+    produced: RSK-001 results; risk assessment references in the registry
+    nist_ai_rmf: ["MAP 5 (impacts)", "MEASURE 1"]
+    iso_42001: ["A.5 Assessing impacts of AI systems"]
+  - id: AIGOV-C04
+    title: Least-privilege machine identity for agents
+    owner: Cloud security
+    objective: No agent execution role has administrator or dangerous permissions.
+    rule: policies
+    policies: [AIGOV-IAM-001, AIGOV-IAM-002]
+    produced: IAM-001 and IAM-002 results with IAM policy simulation evidence; remediation records
+    nist_ai_rmf: ["MANAGE 2", "MEASURE 2.7 (security and resilience)"]
+    iso_42001: ["A.6 AI system life cycle", "Enterprise identity and access controls"]
+  - id: AIGOV-C05
+    title: Sensitive data access approval
+    owner: Data protection officer
+    objective: An agent that can reach sensitive data has a recorded approval.
+    rule: policies
+    policies: [AIGOV-DATA-001]
+    produced: DATA-001 results; approval references in the registry
+    nist_ai_rmf: ["MAP 4", "MANAGE 1"]
+    iso_42001: ["A.7 Data for AI systems"]
+  - id: AIGOV-C06
+    title: Approved model usage
+    owner: AI platform owner
+    objective: Agents use only approved foundation models, and the model in use is known.
+    rule: policies
+    policies: [AIGOV-MDL-001]
+    produced: MDL-001 results; approved model list history in Git
+    nist_ai_rmf: ["MAP 4 (third-party components)", "GOVERN 6"]
+    iso_42001: ["A.10 Third-party and customer relationships"]
+  - id: AIGOV-C07
+    title: Policy-as-code with change control
+    owner: AI governance lead
+    objective: Every decision is made by a policy bundle published from a reviewed, tested Git commit.
+    rule: policy_as_code
+    produced: Policy bundle revisions used by evaluations (Git commits), publish tests
+    nist_ai_rmf: ["GOVERN 1.2 (policies and procedures)"]
+    iso_42001: ["A.2 Policies related to AI"]
+  - id: AIGOV-C08
+    title: Human approval for high-impact changes
+    owner: Change manager
+    objective: A remediation that policy routes to approval runs only after a named person approves it.
+    rule: approvals
+    produced: Approval records with identity, decision, time and notes
+    nist_ai_rmf: ["GOVERN 3 (human oversight)", "MANAGE 2"]
+    iso_42001: ["A.9 Use of AI systems", "A.6 AI system life cycle"]
+  - id: AIGOV-C09
+    title: Remediation with independent verification
+    owner: Cloud security
+    objective: Every executed remediation is verified by a fresh evaluation, and failures are rolled back or escalated.
+    rule: remediation
+    produced: Remediation records, verification evaluations, rollback records
+    nist_ai_rmf: ["MANAGE 2.4 (deactivation and response mechanisms)", "MANAGE 4"]
+    iso_42001: ["A.6 AI system life cycle"]
+  - id: AIGOV-C10
+    title: Tamper-evident audit logging
+    owner: Internal audit
+    objective: Every governance action is in a hash-chained audit log that is verified regularly.
+    rule: audit_chain
+    produced: Audit chain verification results (Reconcile and Sweep)
+    nist_ai_rmf: ["GOVERN 4 (accountability)", "MEASURE 4"]
+    iso_42001: ["A.6.2.8 AI system recording of event logs"]
+  - id: AIGOV-C11
+    title: Continuous monitoring of configuration change
+    owner: AI platform owner
+    objective: Changes to AI agents are detected as they happen and explained; drift without a change event is investigated.
+    rule: monitoring
+    produced: Change events, time to detect, drift (attributed and unattributed), dead letters
+    nist_ai_rmf: ["MEASURE 3 (tracking over time)", "MANAGE 4.1 (post-deployment monitoring)"]
+    iso_42001: ["A.6.2.6 AI system operation and monitoring"]
+  - id: AIGOV-C12
+    title: Usage and cost visibility
+    owner: FinOps
+    objective: The usage of AI agents and its estimated cost are recorded per agent.
+    rule: usage
+    produced: Usage records and estimated cost (unit prices x usage)
+    nist_ai_rmf: ["MEASURE 2", "GOVERN 1"]
+    iso_42001: ["A.4 Resources for AI systems"]
+  - id: AIGOV-C13
+    title: Approved tools and safety guardrails
+    owner: AI platform owner
+    objective: High-risk tools are enabled only with a recorded approval, and agents that need a guardrail have one.
+    rule: policies
+    policies: [AIGOV-TOOL-001, AIGOV-GRD-001]
+    produced: TOOL-001 and GRD-001 results; approved tools in the registry
+    nist_ai_rmf: ["MANAGE 2", "MEASURE 2.6 (safety)"]
+    iso_42001: ["A.6 AI system life cycle", "A.10 Third-party and customer relationships"]

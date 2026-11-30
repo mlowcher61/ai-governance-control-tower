@@ -35,6 +35,8 @@ EMPTY_IN_DEMO_DATA = {
     "AI Governance - Operations / Configuration drift",
     "AI Governance - Agent Detail / Configuration drift",
     "AI Governance - Audit Explorer / Audit chain checks",
+    # Compliance report packs (T3.08) are written by Generate Compliance Report
+    "AI Governance - Audit Explorer / Compliance reports",
     # Approvals and AI explanations are not recorded by the CI data load
     "AI Governance - Audit Explorer / Human and AI actions",
     # Usage (T3.07) comes from CloudWatch by the daily Collect Usage and Cost job

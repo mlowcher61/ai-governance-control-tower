@@ -38,13 +38,15 @@ jobs:
         run: cfn-lint --regions us-west-1 -- aws/cloudformation/*.yaml
 
       - name: ruff (Python)
-        run: ruff check demo collections/ansible_collections/mlowcher61 database/tests schemas/tests scripts
+        run: ruff check demo collections/ansible_collections/mlowcher61 database/tests schemas/tests scripts compliance
 
       - name: Contracts - schemas are valid JSON Schema 2020-12
         run: check-jsonschema --check-metaschema schemas/*.v1.json
 
       - name: Contracts - fixtures and examples match the schemas
         run: python -m pytest -q schemas/tests
+      - name: Compliance report snapshots and the manifest verifier
+        run: python -m pytest -q compliance/tests
 
       - name: ansible-test sanity (project collection)
         working-directory: collections/ansible_collections/mlowcher61/ai_governance

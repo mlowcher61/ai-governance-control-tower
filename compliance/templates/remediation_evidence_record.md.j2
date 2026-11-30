@@ -1,0 +1,113 @@
+{#- Remediation Evidence Record (task T3.08; docs/plan/05 section 8). Inputs: report, record (api.remediation_evidence),
+    catalog. -#}
+{% set run = record.run %}
+# AI Governance - Remediation Evidence Record
+
+| | |
+|---|---|
+| Governance run | `{{ run.governance_run_id }}` ({{ run.run_type }}, {{ run.trigger_type }}) |
+| Status | {{ run.status }}, {{ run.started_at }} to {{ run.finished_at or 'running' }} |
+| automation orchestrator execution | {{ run.ao_execution_id or '-' }} |
+| Generated | {{ report.generated_at }} by {{ report.generator }} |
+| Report ID | `{{ report.name }}` |
+
+> **{{ catalog.disclaimer | trim }}**
+
+## Hash-chain proof
+
+| Check | Result |
+|---|---|
+| Audit events of this run | {{ record.chain_proof.events }} |
+| Every event's hash matches its content | {{ 'yes' if record.chain_proof.hashes_valid else '**NO**' }} |
+| Every event links to the previous event of the chain | {{ 'yes' if record.chain_proof.links_valid else '**NO**' }} |
+| Covered by chain check | {% if record.chain_proof.covered_by_check %}#{{ record.chain_proof.covered_by_check.check_id }} at {{ record.chain_proof.covered_by_check.checked_at }}: {{ record.chain_proof.covered_by_check.status }} (events {{ record.chain_proof.covered_by_check.verified_from_id }}-{{ record.chain_proof.covered_by_check.verified_to_id }}){% else %}not yet (the next hourly Reconcile and Sweep checks it){% endif %} |
+{% if record.completeness %}
+| Audit trail complete | {{ 'yes' if record.completeness.complete else '**NO** - ' ~ (record.completeness.missing | join(', ')) }} |
+{% endif %}
+
+{% for r in record.remediations %}
+{% set rt = r.route or {} %}
+## Remediation {{ loop.index }}: {{ r.action_type }} on {{ r.agent }}
+
+| | |
+|---|---|
+| Remediation | `{{ r.remediation_id }}` (attempt {{ r.attempt_number }}, {{ r.mode }}) |
+| Finding | `{{ r.finding_id }}` {{ r.policy_id }} ({{ r.severity }}), now {{ r.finding_status | replace('_', ' ') }}{{ (' - ' ~ r.resolution) if r.resolution else '' }} |
+| Outcome | **{{ r.status | replace('_', ' ') }}** ({{ r.created_at }} to {{ r.updated_at }}) |
+| Route (OPA) | {{ rt.route | default('-', true) }}{{ (' - ' ~ rt.reason) if rt.reason | default('', true) else '' }} |
+| AAP jobs | {{ r.aap_job_ids | join(', ') or '-' }} |
+
+**Why (deterministic policy explanation):** {{ r.deterministic_explanation }}
+
+**OPA authorization:**
+
+```json
+{{ r.authz_decision | to_nice_json(indent=2) }}
+```
+
+**AI recommendation (advisory; it cannot change the decision){{ ' - accepted' if r.ai_recommendation_accepted else '' }}:**
+
+```json
+{{ (r.ai_recommendation or {}) | to_nice_json(indent=2) }}
+```
+
+**Planned change:**
+
+```json
+{{ (r.planned_change or {}) | to_nice_json(indent=2) }}
+```
+
+**Before:**
+
+```json
+{{ (r.pre_state or {}) | to_nice_json(indent=2) }}
+```
+
+**After:**
+
+```json
+{{ (r.post_state or {}) | to_nice_json(indent=2) }}
+```
+{% if r.error %}
+
+**Error:**
+
+```json
+{{ r.error | to_nice_json(indent=2) }}
+```
+{% endif %}
+
+{% endfor %}
+## Approvals
+
+{% if record.approvals %}
+| Remediation | Kind | Decision | By | When | Notes |
+|---|---|---|---|---|---|
+{% for a in record.approvals %}
+| `{{ a.remediation_id }}` | {{ a.kind }} | **{{ a.decision }}** | {{ a.decided_by or '-' }} | {{ a.decided_at or '-' }} | {{ a.notes or '-' }} |
+{% endfor %}
+{% else %}
+No approval was needed or recorded in this run.
+{% endif %}
+
+## Evaluations (verification evidence)
+
+{% if record.evaluations %}
+| When | Purpose | Agent | Bundle revision | Overall | Results for the remediated policies |
+|---|---|---|---|---|---|
+{% for e in record.evaluations %}
+| {{ e.evaluated_at }} | {{ e.purpose | replace('_', ' ') }} | {{ e.agent }} | {{ e.bundle_revision }} | {{ e.overall_status }} | {% for p in e.results %}{{ p.policy_id }} {{ p.decision }}{{ '; ' if not loop.last else '' }}{% else %}-{% endfor %} |
+{% endfor %}
+{% else %}
+No evaluation was recorded in this run.
+{% endif %}
+
+## Audit events (chain order)
+
+| # | Time | Event | Actor | Source | Hash | Valid |
+|---|---|---|---|---|---|---|
+{% for e in record.audit_events %}
+| {{ e.id }} | {{ e.occurred_at }} | {{ e.event_type }} | {{ e.actor_type }}: {{ e.actor_id }} | {{ e.source_system }}{{ (' ' ~ e.source_ref) if e.source_ref else '' }} | `{{ e.hash[:16] }}` | {{ 'yes' if e.hash_valid and e.link_valid else '**NO**' }} |
+{% endfor %}
+
+The full events, with their details and complete hashes, are in `record.json` in this pack.

@@ -1,0 +1,187 @@
+---
+# AI Governance - Generate Compliance Report (task T3.08; docs/plan/05 sections 7-8; runs weekly by schedule)
+#
+# Builds report packs from the governance evidence of a period (default: the 7 days up to today 00:00 UTC):
+#   * posture               AI Governance Posture Report
+#   * control_evidence      Control Evidence Pack: one result per control of compliance/controls.yml, with evidence,
+#                           exceptions and indicative NIST AI RMF / ISO/IEC 42001 references
+#   * remediation_evidence  Remediation Evidence Record per governance run (default: the remediation runs of the period),
+#                           with the ordered audit trail and its hash-chain proof
+# Each pack is Markdown plus the raw evidence (JSON, CSV) and a manifest.json of SHA-256 hashes. The pack is verified
+# locally, uploaded to the evidence bucket (S3 Object Lock, write-once role), downloaded again and verified from S3, and
+# recorded in the inventory (api.record_compliance_report, audited). Verify a pack yourself with
+# scripts/verify_evidence_manifest.py.
+#
+# Credentials: "AI Governance - Inventory API (auditor)", the AWS bootstrap credential and "AI Governance - AWS
+# Evidence Writer Role" (only when aigov_evidence_upload is true). Artifacts: schemas/artifacts.v1.json#/$defs/compliance_report.
+- name: AI Governance - generate compliance reports
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_aws_region: us-west-1
+    aigov_evidence_stack_name: aigov-evidence
+    aigov_evidence_upload: true
+    aigov_report_types: [posture, control_evidence, remediation_evidence]
+    aigov_report_period_days: 7
+    aigov_report_period_end: ""        # YYYY-MM-DDTHH:MM:SSZ; empty = today 00:00 UTC
+    aigov_report_governance_run_ids: []
+    aigov_report_max_runs: 20
+    aigov_report_output_dir: ""        # also keep a local copy of the packs here (for runs without the evidence bucket)
+  tasks:
+    - name: Check the inputs
+      ansible.builtin.assert:
+        that:
+          - aigov_report_types | length > 0
+          - aigov_report_types | difference(['posture', 'control_evidence', 'remediation_evidence']) | length == 0
+          - aigov_report_period_days | int >= 1 and aigov_report_period_days | int <= 400
+          - aigov_report_period_end | length == 0 or aigov_report_period_end is match('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$')
+          - not (aigov_evidence_upload | bool) or aigov_evidence_writer_role_arn | default('') | length > 0
+        fail_msg: >-
+          Check aigov_report_types (posture, control_evidence, remediation_evidence), aigov_report_period_days (1-400),
+          aigov_report_period_end (YYYY-MM-DDTHH:MM:SSZ or empty), and attach "AI Governance - AWS Evidence Writer Role"
+          when aigov_evidence_upload is true.
+        quiet: true
+
+    - name: Check the Inventory API credential (auditor)
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+
+    - name: Set the period (epoch arithmetic, independent of the local time zone)
+      ansible.builtin.set_fact:
+        aigov_end_epoch: >-
+          {{ ((aigov_report_period_end | to_datetime('%Y-%m-%dT%H:%M:%SZ'))
+              - ('1970-01-01T00:00:00Z' | to_datetime('%Y-%m-%dT%H:%M:%SZ'))).total_seconds() | int
+             if aigov_report_period_end | length > 0 else ((now().timestamp() | int) // 86400) * 86400 }}
+
+    - name: Format the period
+      ansible.builtin.set_fact:
+        aigov_period_end: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(aigov_end_epoch | int, utc=true) }}"
+        aigov_period_start: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime((aigov_end_epoch | int) - (aigov_report_period_days | int) * 86400, utc=true) }}"
+        aigov_stamp: "{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}"
+        aigov_job_id: "{{ (tower_job_id | default(awx_job_id) | default('local', true)) | string }}"
+        aigov_catalog: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/compliance/controls.yml') | from_yaml }}"
+
+    - name: Read the evidence of the period
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+        tasks_from: rpc
+      vars:
+        aigov_api_rpc: compliance_evidence
+        aigov_api_body:
+          period_start: "{{ aigov_period_start }}"
+          period_end: "{{ aigov_period_end }}"
+
+    - name: Decide the control results and the report metadata
+      ansible.builtin.set_fact:
+        aigov_evidence: "{{ aigov_api_response }}"
+        aigov_controls: "{{ aigov_api_response | mlowcher61.ai_governance.control_results(aigov_catalog) }}"
+        aigov_report_meta: >-
+          {{ {'period_start': aigov_period_start, 'period_end': aigov_period_end,
+              'generated_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ'),
+              'generator': ('AAP job ' ~ aigov_job_id) if aigov_job_id != 'local' else 'local run',
+              'job_ref': aigov_job_id,
+              'bundle_revision': (aigov_api_response.bundle_revisions | map(attribute='revision') | list | last) | default('', true),
+              'chain_status': (aigov_api_response.audit_chain.last | default({}, true)).chain_status | default('', true),
+              'chain_verified_to': (aigov_api_response.audit_chain.last | default({}, true)).verified_to_id | default('', true)} }}
+
+    - name: Create the working directory
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: aigov-reports
+      register: aigov_workdir
+
+    - name: Read the evidence bucket (stack outputs)
+      when: aigov_evidence_upload | bool
+      amazon.aws.cloudformation_info:
+        stack_name: "{{ aigov_evidence_stack_name }}"
+        region: "{{ aigov_aws_region }}"
+      register: aigov_evidence_stack_info
+
+    - name: Assume the evidence writer role (write and read only; cannot delete or unlock)
+      when: aigov_evidence_upload | bool
+      amazon.aws.sts_assume_role:
+        role_arn: "{{ aigov_evidence_writer_role_arn }}"
+        external_id: "{{ aigov_evidence_writer_external_id }}"
+        role_session_name: "aigov-evidence-{{ tower_job_id | default(awx_job_id) | default('local') }}"
+        duration_seconds: 3600
+        region: "{{ aigov_aws_region }}"
+      register: aigov_writer_session
+      no_log: true
+
+    - name: Keep the bucket name
+      ansible.builtin.set_fact:
+        aigov_evidence_bucket: >-
+          {{ aigov_evidence_stack_info.cloudformation[aigov_evidence_stack_name].stack_outputs.EvidenceBucketName
+             if aigov_evidence_upload | bool else '' }}
+        aigov_published: []
+
+    - name: Posture Report and Control Evidence Pack
+      ansible.builtin.include_tasks: tasks/build_and_publish.yml
+      loop: >-
+        {{ [{'type': 'posture', 'name': 'posture-' ~ aigov_stamp, 'template': 'posture_report.md.j2', 'report_file': 'posture_report.md'},
+            {'type': 'control_evidence', 'name': 'control-evidence-' ~ aigov_stamp, 'template': 'control_evidence_pack.md.j2',
+             'report_file': 'control_evidence_pack.md'}]
+           | selectattr('type', 'in', aigov_report_types) | list }}
+      loop_control:
+        loop_var: aigov_pack
+        label: "{{ aigov_pack.name }}"
+
+    - name: Choose the governance runs for Remediation Evidence Records
+      ansible.builtin.set_fact:
+        aigov_record_runs: >-
+          {{ (aigov_report_governance_run_ids if aigov_report_governance_run_ids | length > 0
+              else aigov_evidence.remediation_runs | map(attribute='governance_run_id') | list)[:aigov_report_max_runs | int]
+             if 'remediation_evidence' in aigov_report_types else [] }}
+
+    - name: Remediation Evidence Records
+      ansible.builtin.include_tasks: tasks/remediation_record.yml
+      loop: "{{ aigov_record_runs }}"
+      loop_control:
+        loop_var: aigov_run_id
+
+    - name: Keep a local copy of the packs
+      when: aigov_report_output_dir | length > 0
+      ansible.builtin.copy:
+        src: "{{ aigov_workdir.path }}/{{ item.name }}/"
+        dest: "{{ aigov_report_output_dir }}/{{ item.name }}/"
+        mode: "0600"
+        directory_mode: "0700"
+      loop: "{{ aigov_published }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Remove the working directory
+      ansible.builtin.file:
+        path: "{{ aigov_workdir.path }}"
+        state: absent
+
+    - name: Build the artifacts
+      ansible.builtin.set_fact:
+        aigov_out: >-
+          {{ {'period_start': aigov_period_start, 'period_end': aigov_period_end, 'uploaded': aigov_evidence_upload | bool,
+              'controls': aigov_controls | mlowcher61.ai_governance.control_status_counts,
+              'packs': aigov_published} }}
+
+    - name: Check the artifacts against their contract
+      ansible.builtin.assert:
+        that: >-
+          aigov_out | ansible.utils.validate(
+            lookup('ansible.builtin.file', aigov_repo_root ~ '/schemas/bundled/artifacts.v1.json') | from_json
+            | combine({'$ref': '#/$defs/compliance_report'}), engine='ansible.utils.jsonschema', draft='2020-12') | length == 0
+        fail_msg: "The result does not match schemas/artifacts.v1.json#/$defs/compliance_report: {{ aigov_out }}"
+        quiet: true
+
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: >-
+          {{ aigov_period_start }} to {{ aigov_period_end }}. Controls: {{ aigov_out.controls }}.
+          {% for p in aigov_published %}{{ p.type }} {{ p.name }}: {{ p.files }} files, manifest {{ p.manifest_sha256[:16] }},
+          {{ p.storage_uri }}{{ ', verified from storage, ' ~ p.retention_mode ~ ' until ' ~ p.retain_until if p.verified_in_storage else '' }}.
+          {% endfor %}
+
+    - name: Publish the result
+      ansible.builtin.set_stats:
+        data: "{{ aigov_out }}"
+        per_host: false

@@ -1,0 +1,190 @@
+---
+# Build one report pack, verify it, upload it to the evidence bucket, verify the stored copy, and record it.
+# Input: aigov_pack {type, name, template, report_file, governance_run_id?, record?}.
+- name: Create the pack directory
+  ansible.builtin.file:
+    path: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}"
+    state: directory
+    mode: "0700"
+
+- name: Render the report
+  ansible.builtin.template:
+    src: "{{ aigov_repo_root }}/compliance/templates/{{ aigov_pack.template }}"
+    dest: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}/{{ aigov_pack.report_file }}"
+    mode: "0600"
+  vars:
+    report: "{{ aigov_report_meta | combine({'name': aigov_pack.name}) }}"
+    catalog: "{{ aigov_catalog }}"
+    evidence: "{{ aigov_evidence }}"
+    controls: "{{ aigov_controls }}"
+    control_counts: "{{ aigov_controls | mlowcher61.ai_governance.control_status_counts }}"
+    record: "{{ aigov_pack.record | default({}) }}"
+
+- name: Write the raw evidence
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}/{{ item.name }}"
+    mode: "0600"
+  loop: >-
+    {{ ([{'name': 'evidence.json', 'content': aigov_evidence | to_nice_json(indent=2) ~ '\n'}] if aigov_pack.type != 'remediation_evidence' else [])
+       + ([{'name': 'agents.csv', 'content': aigov_evidence.inventory.agents_list | mlowcher61.ai_governance.csv_text(
+             ['name', 'platform', 'compliance', 'risk', 'score', 'owner', 'registration', 'open_findings'])}]
+          if aigov_pack.type == 'posture' else [])
+       + ([{'name': 'controls.json', 'content': aigov_controls | to_nice_json(indent=2) ~ '\n'},
+           {'name': 'controls.csv', 'content': aigov_controls | mlowcher61.ai_governance.csv_text(
+             ['id', 'title', 'status', 'summary', 'exceptions', 'owner', 'nist_ai_rmf', 'iso_42001'])},
+           {'name': 'policy_results.csv', 'content': aigov_evidence.policy_results | mlowcher61.ai_governance.csv_text(
+             ['policy_id', 'pass', 'fail', 'unknown', 'not_applicable', 'error', 'failing_agents', 'unknown_agents', 'library_controls'])}]
+          if aigov_pack.type == 'control_evidence' else [])
+       + ([{'name': 'record.json', 'content': aigov_pack.record | to_nice_json(indent=2) ~ '\n'},
+           {'name': 'audit_events.csv', 'content': aigov_pack.record.audit_events | mlowcher61.ai_governance.csv_text(
+             ['id', 'occurred_at', 'event_type', 'actor_type', 'actor_id', 'source_system', 'source_ref', 'prev_hash', 'hash',
+              'hash_valid', 'link_valid'])}]
+          if aigov_pack.type == 'remediation_evidence' else []) }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: List the files
+  ansible.builtin.find:
+    paths: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}"
+    file_type: file
+  register: aigov_pack_found
+
+- name: Hash the files (SHA-256)
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    checksum_algorithm: sha256
+  loop: "{{ aigov_pack_found.files | rejectattr('path', 'search', '/manifest.json$') | list }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: aigov_pack_stats
+
+- name: Keep the hashes
+  ansible.builtin.set_fact:
+    aigov_pack_files:
+      files: "{{ aigov_pack_stats.results | map(attribute='stat') | list }}"
+
+- name: Write the manifest
+  ansible.builtin.copy:
+    content: >-
+      {{ {'manifest_version': 1, 'report_type': aigov_pack.type, 'name': aigov_pack.name,
+          'generated_at': aigov_report_meta.generated_at, 'generator': aigov_report_meta.generator,
+          'period_start': aigov_period_start, 'period_end': aigov_period_end,
+          'governance_run_id': aigov_pack.governance_run_id | default(''),
+          'bundle_revision': aigov_report_meta.bundle_revision,
+          'audit_chain': {'status': aigov_report_meta.chain_status, 'verified_to_id': aigov_report_meta.chain_verified_to},
+          'files': aigov_pack_files.files | mlowcher61.ai_governance.manifest_files} | to_nice_json(indent=2) }}
+    dest: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}/manifest.json"
+    mode: "0600"
+
+- name: Hash the manifest
+  ansible.builtin.stat:
+    path: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}/manifest.json"
+    checksum_algorithm: sha256
+  register: aigov_manifest_stat
+
+- name: Verify the pack against its manifest (the same check auditors run)
+  ansible.builtin.command:
+    argv: [python3, "{{ aigov_repo_root }}/scripts/verify_evidence_manifest.py", "{{ aigov_workdir.path }}/{{ aigov_pack.name }}",
+           --manifest-sha256, "{{ aigov_manifest_stat.stat.checksum }}"]
+  changed_when: false
+
+- name: Keep the pack summary
+  ansible.builtin.set_fact:
+    aigov_pack_prefix: >-
+      reports/{{ aigov_pack.type | replace('_', '-') }}/{{ aigov_period_end[:4] }}/{{ aigov_period_end[5:7] }}/{{ aigov_pack.name }}
+    aigov_pack_names: "{{ (aigov_pack_files.files | mlowcher61.ai_governance.manifest_files | map(attribute='name') | list) + ['manifest.json'] }}"
+
+- name: Upload, verify from storage and confirm the retention
+  when: aigov_evidence_upload | bool
+  block:
+    - name: Upload the files (Object Lock default retention applies to each object)
+      amazon.aws.s3_object:
+        access_key: "{{ aigov_writer_session.sts_creds.access_key }}"
+        secret_key: "{{ aigov_writer_session.sts_creds.secret_key }}"
+        session_token: "{{ aigov_writer_session.sts_creds.session_token }}"
+        region: "{{ aigov_aws_region }}"
+        bucket: "{{ aigov_evidence_bucket }}"
+        object: "{{ aigov_pack_prefix }}/{{ item }}"
+        src: "{{ aigov_workdir.path }}/{{ aigov_pack.name }}/{{ item }}"
+        mode: put
+        overwrite: never
+      loop: "{{ aigov_pack_names }}"
+
+    - name: Create the directory for the stored copy
+      ansible.builtin.file:
+        path: "{{ aigov_workdir.path }}/stored-{{ aigov_pack.name }}"
+        state: directory
+        mode: "0700"
+
+    - name: Download the stored copy
+      amazon.aws.s3_object:
+        access_key: "{{ aigov_writer_session.sts_creds.access_key }}"
+        secret_key: "{{ aigov_writer_session.sts_creds.secret_key }}"
+        session_token: "{{ aigov_writer_session.sts_creds.session_token }}"
+        region: "{{ aigov_aws_region }}"
+        bucket: "{{ aigov_evidence_bucket }}"
+        object: "{{ aigov_pack_prefix }}/{{ item }}"
+        dest: "{{ aigov_workdir.path }}/stored-{{ aigov_pack.name }}/{{ item }}"
+        mode: get
+      loop: "{{ aigov_pack_names }}"
+
+    - name: Verify the stored copy against the manifest and its recorded hash
+      ansible.builtin.command:
+        argv: [python3, "{{ aigov_repo_root }}/scripts/verify_evidence_manifest.py", "{{ aigov_workdir.path }}/stored-{{ aigov_pack.name }}",
+               --manifest-sha256, "{{ aigov_manifest_stat.stat.checksum }}"]
+      changed_when: false
+
+    - name: Read the retention of the stored manifest
+      amazon.aws.s3_object_info:
+        access_key: "{{ aigov_writer_session.sts_creds.access_key }}"
+        secret_key: "{{ aigov_writer_session.sts_creds.secret_key }}"
+        session_token: "{{ aigov_writer_session.sts_creds.session_token }}"
+        region: "{{ aigov_aws_region }}"
+        bucket_name: "{{ aigov_evidence_bucket }}"
+        object_name: "{{ aigov_pack_prefix }}/manifest.json"
+        object_details:
+          object_retention: true
+      register: aigov_retention
+
+    - name: Check the retention was applied
+      ansible.builtin.assert:
+        that: (aigov_retention.object_info[0].object_retention | default({})).Mode | default('') in ['GOVERNANCE', 'COMPLIANCE']
+        fail_msg: "The stored manifest has no Object Lock retention: {{ aigov_retention.object_info[0] | default({}) }}"
+        quiet: true
+
+- name: Record the report (audited)
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.inventory_api
+    tasks_from: rpc
+  vars:
+    aigov_api_rpc: record_compliance_report
+    aigov_api_body:
+      report:
+        report_type: "{{ aigov_pack.type }}"
+        period_start: "{{ aigov_period_start }}"
+        period_end: "{{ aigov_period_end }}"
+        governance_run_id: "{{ aigov_pack.governance_run_id | default('') }}"
+        manifest_sha256: "{{ aigov_manifest_stat.stat.checksum }}"
+        files: "{{ aigov_pack_files.files | mlowcher61.ai_governance.manifest_files }}"
+        storage_uri: >-
+          {{ ('s3://' ~ aigov_evidence_bucket ~ '/' ~ aigov_pack_prefix ~ '/') if aigov_evidence_upload | bool
+             else 'local (not uploaded)' }}
+        bundle_revision: "{{ aigov_report_meta.bundle_revision }}"
+        audit_chain:
+          status: "{{ aigov_report_meta.chain_status }}"
+          verified_to_id: "{{ aigov_report_meta.chain_verified_to }}"
+        job_ref: "{{ aigov_report_meta.job_ref }}"
+
+- name: Add the pack to the result
+  ansible.builtin.set_fact:
+    aigov_published: >-
+      {{ aigov_published + [{'type': aigov_pack.type, 'name': aigov_pack.name, 'files': aigov_pack_names | length,
+          'manifest_sha256': aigov_manifest_stat.stat.checksum,
+          'storage_uri': ('s3://' ~ aigov_evidence_bucket ~ '/' ~ aigov_pack_prefix ~ '/') if aigov_evidence_upload | bool else '',
+          'verified_in_storage': aigov_evidence_upload | bool,
+          'retention_mode': ((aigov_retention.object_info[0].object_retention | default({})).Mode | default(''))
+                            if aigov_evidence_upload | bool else '',
+          'retain_until': ((aigov_retention.object_info[0].object_retention | default({})).RetainUntilDate | default('') | string)
+                          if aigov_evidence_upload | bool else '',
+          'report_id': aigov_api_response.report_id}] }}

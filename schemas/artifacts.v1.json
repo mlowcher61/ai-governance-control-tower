@@ -1020,6 +1020,114 @@
           ]
         }
       }
+    },
+    "compliance_report": {
+      "title": "AI Governance - Generate Compliance Report",
+      "type": "object",
+      "required": [
+        "period_start",
+        "period_end",
+        "uploaded",
+        "controls",
+        "packs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "period_start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "period_end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "uploaded": {
+          "type": "boolean",
+          "description": "true when the packs were written to the evidence bucket"
+        },
+        "controls": {
+          "type": "object",
+          "required": [
+            "effective",
+            "exceptions",
+            "not_exercised",
+            "no_evidence"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "effective": {
+              "$ref": "#/$defs/count"
+            },
+            "exceptions": {
+              "$ref": "#/$defs/count"
+            },
+            "not_exercised": {
+              "$ref": "#/$defs/count"
+            },
+            "no_evidence": {
+              "$ref": "#/$defs/count"
+            }
+          }
+        },
+        "packs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "type",
+              "name",
+              "files",
+              "manifest_sha256",
+              "storage_uri",
+              "verified_in_storage",
+              "retention_mode",
+              "retain_until",
+              "report_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "enum": [
+                  "posture",
+                  "control_evidence",
+                  "remediation_evidence"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "files": {
+                "$ref": "#/$defs/count"
+              },
+              "manifest_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "storage_uri": {
+                "type": "string"
+              },
+              "verified_in_storage": {
+                "type": "boolean"
+              },
+              "retention_mode": {
+                "enum": [
+                  "",
+                  "GOVERNANCE",
+                  "COMPLIANCE"
+                ]
+              },
+              "retain_until": {
+                "type": "string"
+              },
+              "report_id": {
+                "type": "string",
+                "pattern": "^[0-9a-f-]{36}$"
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

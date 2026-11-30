@@ -34,6 +34,18 @@ aigov_aws_templates:
       aigov_test_fault_deny_detach: false
     <<: *aigov_jt_defaults
 
+  - name: AI Governance - Deploy Evidence Bucket
+    description: "T3.08 - S3 evidence bucket with Object Lock default retention and the write-once evidence writer role (CloudFormation)"
+    playbook: playbooks/aws/deploy_evidence_bucket.yml
+    credentials:
+      - "{{ aigov_aws_bootstrap_credential }}"
+      - AI Governance - AWS Evidence Writer Role
+    extra_vars:
+      aigov_aws_region: "{{ aigov_aws_region }}"
+      aigov_evidence_lock_mode: "{{ aigov_evidence_lock_mode | default('GOVERNANCE') }}"
+      aigov_evidence_retention_days: "{{ aigov_evidence_retention_days | default(30) }}"
+    <<: *aigov_jt_defaults
+
   - name: AI Governance - Deploy AWS Event Plumbing
     description: "T3.01 - CloudTrail check, EventBridge rules (agent Region + us-east-1 IAM forwarder), SQS queue and DLQ, EDA reader user"
     playbook: playbooks/aws/deploy_event_plumbing.yml
@@ -223,6 +235,24 @@ aigov_discovery_templates:
       aigov_usage_days: 14
       aigov_usage_include_today: false
       aigov_unit_prices: "{{ aigov_unit_prices | default({}, true) }}"
+    <<: *aigov_jt_defaults
+
+  - name: AI Governance - Generate Compliance Report
+    description: "T3.08 - weekly: Posture Report, Control Evidence Pack, Remediation Evidence Records; SHA-256 manifest, evidence bucket"
+    playbook: playbooks/compliance/generate_compliance_report.yml
+    credentials:
+      - AI Governance - Inventory API (auditor)
+      - "{{ aigov_aws_bootstrap_credential }}"
+      - AI Governance - AWS Evidence Writer Role
+    ask_variables_on_launch: true
+    timeout: 1800
+    extra_vars:
+      aigov_aws_region: "{{ aigov_aws_region }}"
+      aigov_report_types: [posture, control_evidence, remediation_evidence]
+      aigov_report_period_days: 7
+      aigov_report_period_end: ""
+      aigov_report_governance_run_ids: []
+      aigov_evidence_upload: true
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Check Inventory

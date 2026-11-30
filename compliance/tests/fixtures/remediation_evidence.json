@@ -1,0 +1,198 @@
+{
+  "generated_at": "2026-11-28T07:00:00+00:00",
+  "run": {
+    "governance_run_id": "8b3d0000-0000-4000-8000-000000000301",
+    "run_type": "remediation",
+    "trigger_type": "event",
+    "trigger_ref": null,
+    "ao_execution_id": "44f55f3e-0000-4000-8000-000000000401",
+    "status": "succeeded",
+    "started_at": "2026-11-27T18:00:30+00:00",
+    "finished_at": "2026-11-27T18:43:00+00:00"
+  },
+  "remediations": [
+    {
+      "remediation_id": "7a2c0000-0000-4000-8000-000000000201",
+      "status": "verified",
+      "action_type": "iam_replace_managed_policy",
+      "mode": "enforce",
+      "attempt_number": 1,
+      "created_at": "2026-11-27T18:01:00+00:00",
+      "updated_at": "2026-11-27T18:42:30+00:00",
+      "agent": "payments_dispute_assistant",
+      "agent_resource": "arn:aws:bedrock-agentcore:us-west-1:111122223333:runtime/payments_dispute_assistant-Pd7Qm2Xa9L",
+      "finding_id": "6f1c0000-0000-4000-8000-000000000102",
+      "policy_id": "AIGOV-IAM-001",
+      "severity": "critical",
+      "finding_status": "resolved",
+      "resolution": "remediated",
+      "deterministic_explanation": "Execution role has AdministratorAccess.",
+      "authz_decision": {
+        "allowed": true,
+        "approval_required": "yes",
+        "selected_action": "iam_replace_managed_policy",
+        "reasons": [
+          "production agent"
+        ],
+        "bundle_revision": "9f2e8d1"
+      },
+      "route": {
+        "route": "approval",
+        "reason": "approval required: production"
+      },
+      "ai_recommendation": {
+        "summary": "Replace AdministratorAccess with the approved runtime policy.",
+        "confidence": "high"
+      },
+      "ai_recommendation_accepted": true,
+      "planned_change": {
+        "attach": [
+          "aigov-approved-agentcore-runtime-basic"
+        ],
+        "detach": [
+          "AdministratorAccess"
+        ]
+      },
+      "pre_state": {
+        "managed_policies": [
+          "AdministratorAccess"
+        ]
+      },
+      "post_state": {
+        "managed_policies": [
+          "aigov-approved-agentcore-runtime-basic"
+        ]
+      },
+      "error": null,
+      "aap_job_ids": [
+        950,
+        951,
+        953
+      ],
+      "ao_execution_id": "44f55f3e-0000-4000-8000-000000000401"
+    }
+  ],
+  "approvals": [
+    {
+      "remediation_id": "7a2c0000-0000-4000-8000-000000000201",
+      "kind": "remediation",
+      "decision": "approved",
+      "decided_by": "approver@example.com",
+      "decided_at": "2026-11-27T18:20:00+00:00",
+      "requested_at": "2026-11-27T18:02:00+00:00",
+      "notes": "Remove AdministratorAccess",
+      "approvers_required": [
+        "AI Governance Approvers"
+      ],
+      "ao_approval_id": "appr-1"
+    }
+  ],
+  "evaluations": [
+    {
+      "evaluation_id": "e1",
+      "purpose": "pre_remediation",
+      "agent": "payments_dispute_assistant",
+      "evaluated_at": "2026-11-27T18:00:50+00:00",
+      "bundle_revision": "9f2e8d1",
+      "opa_decision_id": null,
+      "overall_status": "noncompliant",
+      "risk_score": 60,
+      "results": [
+        {
+          "policy_id": "AIGOV-IAM-001",
+          "decision": "fail",
+          "explanation": "AdministratorAccess attached"
+        }
+      ]
+    },
+    {
+      "evaluation_id": "e2",
+      "purpose": "verification",
+      "agent": "payments_dispute_assistant",
+      "evaluated_at": "2026-11-27T18:42:00+00:00",
+      "bundle_revision": "9f2e8d1",
+      "opa_decision_id": null,
+      "overall_status": "compliant",
+      "risk_score": 20,
+      "results": [
+        {
+          "policy_id": "AIGOV-IAM-001",
+          "decision": "pass",
+          "explanation": "no administrator policy"
+        }
+      ]
+    }
+  ],
+  "audit_events": [
+    {
+      "id": 1401,
+      "occurred_at": "2026-11-27T18:01:00+00:00",
+      "event_type": "remediation.planned",
+      "actor_type": "service",
+      "actor_id": "svc-aigov-ao",
+      "source_system": "aap",
+      "source_ref": "950",
+      "remediation_action_id": "7a2c0000-0000-4000-8000-000000000201",
+      "finding_id": "6f1c0000-0000-4000-8000-000000000102",
+      "details": {},
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000abc0000",
+      "hash": "000000000000000000000000000000000000000000000000000000000abc0001",
+      "hash_valid": true,
+      "link_valid": true
+    },
+    {
+      "id": 1405,
+      "occurred_at": "2026-11-27T18:20:00+00:00",
+      "event_type": "approval.decided",
+      "actor_type": "human",
+      "actor_id": "approver@example.com",
+      "source_system": "ao",
+      "source_ref": null,
+      "remediation_action_id": "7a2c0000-0000-4000-8000-000000000201",
+      "finding_id": "6f1c0000-0000-4000-8000-000000000102",
+      "details": {
+        "kind": "remediation",
+        "decision": "approved"
+      },
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000abc0001",
+      "hash": "000000000000000000000000000000000000000000000000000000000abc0002",
+      "hash_valid": true,
+      "link_valid": true
+    },
+    {
+      "id": 1412,
+      "occurred_at": "2026-11-27T18:42:30+00:00",
+      "event_type": "remediation.verified",
+      "actor_type": "policy",
+      "actor_id": "opa",
+      "source_system": "opa",
+      "source_ref": "953",
+      "remediation_action_id": "7a2c0000-0000-4000-8000-000000000201",
+      "finding_id": "6f1c0000-0000-4000-8000-000000000102",
+      "details": {},
+      "prev_hash": "000000000000000000000000000000000000000000000000000000000abc0002",
+      "hash": "000000000000000000000000000000000000000000000000000000000abc0003",
+      "hash_valid": true,
+      "link_valid": true
+    }
+  ],
+  "chain_proof": {
+    "events": 3,
+    "hashes_valid": true,
+    "links_valid": true,
+    "covered_by_check": {
+      "check_id": 42,
+      "checked_at": "2026-11-27T19:15:01+00:00",
+      "status": "intact",
+      "verified_from_id": 1380,
+      "verified_to_id": 1450
+    }
+  },
+  "completeness": {
+    "governance_run_id": "8b3d0000-0000-4000-8000-000000000301",
+    "complete": true,
+    "missing": [],
+    "events": 3,
+    "checks": []
+  }
+}

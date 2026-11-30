@@ -94,3 +94,10 @@ aigov_unit_prices: {}
 # Demo traffic (T3.07): true adds a daily schedule (05:30 UTC) that invokes each demo agent a few times, so the usage
 # dashboards have data. Each run costs a fraction of a cent in AgentCore runtime charges.
 aigov_demo_traffic_enabled: false
+
+# Compliance evidence (T3.08, decision Q-14). Deploy Evidence Bucket creates an S3 bucket with Object Lock default
+# retention. GOVERNANCE: deletable before the end only with s3:BypassGovernanceRetention (used for the demo, 30 days).
+# COMPLIANCE: nobody, including the account root, can delete or shorten it before the end - use this in production,
+# typically with 2555 days (7 years). Strengthening later applies to new reports only.
+aigov_evidence_lock_mode: GOVERNANCE
+aigov_evidence_retention_days: 30
