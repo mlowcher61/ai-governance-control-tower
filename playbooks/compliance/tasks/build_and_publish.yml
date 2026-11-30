@@ -147,7 +147,7 @@
           object_retention: true
       register: aigov_retention
 
-    - name: Keep the retention (object_retention.retention: mode, retain_until_date)
+    - name: Keep the retention mode and date (object_retention.retention)
       ansible.builtin.set_fact:
         aigov_retention_mode: "{{ ((aigov_retention.object_info[0].object_retention | default({})).retention | default({})).mode | default('') }}"
         aigov_retain_until: >-
