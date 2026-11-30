@@ -1,0 +1,52 @@
+---
+# Read the current state of a remediated Bedrock Agents Classic agent (T2.06) in check mode - nothing is changed:
+# the agent tags, and the action groups or aliases the remediation planned (aigov_rem.planned_change).
+# Inputs: aigov_aws (session), aigov_ctx (finding context), aigov_rem (remediation record).
+# Sets aigov_classic_now: {agent_tags, classic: {action_groups, aliases}} (a part that was not read is none).
+# Used by rollback_read_state.yml and playbooks/e2e/classic_remediation_local.yml.
+- name: Read the Bedrock agent tags (check mode, no change)
+  mlowcher61.ai_governance.bedrock_agent_tags:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    resource_arn: "{{ aigov_ctx.resource_ref }}"
+    tags: {}
+    purge_tags: false
+  check_mode: true
+  register: aigov_state_agent
+
+- name: Read the remediated action groups (check mode, no change)
+  mlowcher61.ai_governance.bedrock_agent_action_group_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    agent_id: "{{ aigov_ctx.external_id }}"
+    action_group_ids: "{{ aigov_rem.planned_change.action_groups | map(attribute='id') | list }}"
+    state: ENABLED
+  check_mode: true
+  register: aigov_state_groups
+  when: >-
+    aigov_rem.action_type == 'bedrock_disable_action_group' and (aigov_rem.planned_change.action_groups | default([]) | length > 0)
+
+- name: Read the remediated aliases (check mode, no change)
+  mlowcher61.ai_governance.bedrock_agent_alias_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    agent_id: "{{ aigov_ctx.external_id }}"
+    alias_id: "{{ item.id }}"
+    invocation_state: ACCEPT_INVOCATIONS
+  loop: "{{ aigov_rem.planned_change.aliases | default([]) if aigov_rem.action_type == 'bedrock_pause_agent_alias' else [] }}"
+  loop_control:
+    label: "{{ item.name }}"
+  check_mode: true
+  register: aigov_state_aliases
+
+- name: Keep the Bedrock Agents Classic state
+  ansible.builtin.set_fact:
+    aigov_classic_now:
+      agent_tags: "{{ aigov_state_agent.tags_before }}"
+      classic: "{{ aigov_state_groups | mlowcher61.ai_governance.remediation_classic_state(aigov_state_aliases) }}"

@@ -1,0 +1,23 @@
+---
+# bedrock_pause_agent_alias (task T2.06): the Bedrock Agents Classic kill switch. Sets each planned alias
+# (planned_change.aliases: the aliases that accepted invocations when the plan was made) to REJECT_INVOCATIONS, keeping its
+# name, routing and description. Callers of a paused alias get an error until the alias is resumed (Rollback).
+- name: Pause the planned aliases
+  mlowcher61.ai_governance.bedrock_agent_alias_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_action_region }}"
+    agent_id: "{{ aigov_action_context.external_id }}"
+    alias_id: "{{ item.id }}"
+    invocation_state: REJECT_INVOCATIONS
+  loop: "{{ aigov_action_plan.aliases }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: aigov_alias
+
+- name: Report the change
+  ansible.builtin.set_fact:
+    aigov_action_result:
+      changed: "{{ aigov_alias.results | selectattr('changed') | list | length > 0 }}"
+      detail: {aliases: "{{ aigov_alias.results | map(attribute='alias') | list }}"}

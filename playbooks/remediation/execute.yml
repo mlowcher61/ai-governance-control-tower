@@ -24,12 +24,15 @@
     aigov_governance_stack_name: aigov-governance-roles
     aigov_governance_run_id: ""
     aigov_remediation_id: ""
-    # Actions this job implements (T2.05). Bedrock Agents Classic actions follow in T2.06.
+    # Actions this job implements (T2.05; Bedrock Agents Classic actions T2.06)
     aigov_implemented_actions:
       - iam_replace_managed_policy
       - iam_apply_permissions_boundary
       - iam_remove_inline_policy
       - agentcore_apply_governance_tags
+      - bedrock_apply_governance_tags
+      - bedrock_disable_action_group
+      - bedrock_pause_agent_alias
     aigov_phase: precheck
     aigov_exec: {remediation_id: "", status: refused, changed: "no", action_type: none, error_summary: ""}
   tasks:
@@ -70,10 +73,12 @@
               - aigov_rem.mode == 'enforce'
               - aigov_rem.action_type in aigov_implemented_actions
               - aigov_rem.pre_state.identity is defined
+              - aigov_rem.action_type != 'bedrock_disable_action_group' or (aigov_rem.planned_change.action_groups | default([]) | length > 0)
+              - aigov_rem.action_type != 'bedrock_pause_agent_alias' or (aigov_rem.planned_change.aliases | default([]) | length > 0)
             fail_msg: >-
               Remediation is {{ aigov_rem.status }} ({{ aigov_rem.mode }}, action {{ aigov_rem.action_type }}, run
               {{ aigov_rem.governance_run_id }}); only an approved enforce remediation of this run with an implemented
-              action and a recorded pre-state is executed.
+              action, a recorded pre-state and planned targets is executed.
             quiet: true
 
         - name: Read the finding context
@@ -201,6 +206,7 @@
             aigov_admin_policy_arns: "{{ aigov_admin_arns }}"
             aigov_approved_policy_arn: "{{ aigov_gov.ApprovedAgentRuntimePolicyArn }}"
             aigov_boundary_policy_arn: "{{ aigov_gov.AgentRuntimeBoundaryPolicyArn }}"
+            aigov_action_plan: "{{ aigov_rem.planned_change }}"
 
         - name: Report success
           ansible.builtin.set_fact:
@@ -215,6 +221,8 @@
                                        'changed': 'yes' if (aigov_step1.changed | default(false)) or (aigov_step2.changed | default(false))
                                                   or (aigov_boundary.changed | default(false)) or (aigov_tags.changed | default(false))
                                                   or ((aigov_inline.results | default([])) | selectattr('changed') | list | length > 0)
+                                                  or (aigov_ag.changed | default(false))
+                                                  or ((aigov_alias.results | default([])) | selectattr('changed') | list | length > 0)
                                                   else 'no',
                                        'error_summary': ((ansible_failed_result.msg | default('unknown error')) | string)[:400]}) }}
 
@@ -259,6 +267,20 @@
           ignore_errors: true  # noqa: ignore-errors - the result is recorded either way
           when: aigov_ctx.platform == 'aws.bedrock_agentcore_runtime'
 
+        - name: Re-read the Bedrock agent tags (post-state; check mode, no change)
+          mlowcher61.ai_governance.bedrock_agent_tags:
+            access_key: "{{ aigov_aws.access_key }}"
+            secret_key: "{{ aigov_aws.secret_key }}"
+            session_token: "{{ aigov_aws.session_token }}"
+            region: "{{ aigov_ctx.region }}"
+            resource_arn: "{{ aigov_ctx.resource_ref }}"
+            tags: {}
+            purge_tags: false
+          check_mode: true
+          register: aigov_post_agent
+          ignore_errors: true  # noqa: ignore-errors - the result is recorded either way
+          when: aigov_ctx.platform == 'aws.bedrock_agents_classic'
+
         - name: Store the result
           ansible.builtin.include_role:
             name: mlowcher61.ai_governance.inventory_api
@@ -271,6 +293,7 @@
                   'post_state': {'identity': aigov_post_role.identity | default(none),
                                  'identity_evidence': aigov_post_role.evidence_status | default('error'),
                                  'runtime_tags': aigov_post_runtime.tags_before | default({}),
+                                 'agent_tags': aigov_post_agent.tags_before | default({}),
                                  'action_result': aigov_action_result | default({}),
                                  'captured_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')}}
                  | combine({'error': {'phase': 'execute', 'message': aigov_exec.error_summary}} if aigov_exec.status == 'failed' else {}) }}

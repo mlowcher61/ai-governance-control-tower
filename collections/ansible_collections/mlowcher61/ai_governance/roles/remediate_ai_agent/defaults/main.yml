@@ -5,5 +5,6 @@
 #   aigov_action_identity  the execution role as read just now (iam_role_permissions_info identity)
 #   aigov_action_context   the finding context (api.get_finding_context)
 #   aigov_admin_policy_arns, aigov_approved_policy_arn, aigov_boundary_policy_arn
+#   aigov_action_plan      the remediation's planned_change (Bedrock Agents Classic targets: action_groups, aliases)
 # Each action file sets aigov_action_result: {changed: bool, detail: {...}}.
 aigov_action_result: {}

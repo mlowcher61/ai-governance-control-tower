@@ -1,0 +1,44 @@
+---
+# Automated rollback of a Bedrock Agents Classic remediation (T2.06): run the steps of the rollback plan (filter
+# remediation_rollback_plan) - restore the agent tags, re-enable the action groups (and prepare the agent), resume the
+# aliases. Inputs: aigov_aws (remediation role session), aigov_ctx (finding context), aigov_plan (the rollback plan).
+# Registers aigov_rb_btags, aigov_rb_groups, aigov_rb_aliases. Used by rollback.yml and
+# playbooks/e2e/classic_remediation_local.yml.
+- name: Restore the Bedrock agent tags
+  when: aigov_plan.tags is not none
+  mlowcher61.ai_governance.bedrock_agent_tags:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    resource_arn: "{{ aigov_ctx.resource_ref }}"
+    tags: "{{ aigov_plan.tags }}"
+    purge_tags: true
+  register: aigov_rb_btags
+
+- name: Re-enable the action groups and prepare the agent
+  when: aigov_plan.action_groups is not none
+  mlowcher61.ai_governance.bedrock_agent_action_group_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    agent_id: "{{ aigov_ctx.external_id }}"
+    action_group_ids: "{{ aigov_plan.action_groups | map(attribute='id') | list }}"
+    state: ENABLED
+  register: aigov_rb_groups
+
+- name: Resume the aliases
+  when: aigov_plan.aliases is not none
+  mlowcher61.ai_governance.bedrock_agent_alias_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    agent_id: "{{ aigov_ctx.external_id }}"
+    alias_id: "{{ item.id }}"
+    invocation_state: "{{ item.invocation_state }}"
+  loop: "{{ aigov_plan.aliases if aigov_plan.aliases is not none else [] }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: aigov_rb_aliases

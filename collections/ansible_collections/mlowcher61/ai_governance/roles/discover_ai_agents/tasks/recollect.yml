@@ -1,0 +1,47 @@
+---
+# Re-collect known agents LIVE from AWS with the platform's discovery adapter, without writing the inventory.
+# Used by Plan Remediation, Reassess Agent, Verify Remediation and Assess Agents (include with tasks_from: recollect).
+# Inputs:
+#   aigov_recollect_agents  [{platform, region, account_ref, external_id, name}] (the "agent" block of a stored policy input)
+#   aigov_session           discovery role credentials (access_key, secret_key, session_token)
+#   aigov_collected_at      collection time stamp
+# Sets aigov_scope_records (the requested agents only), aigov_scope_errors, and aigov_recollect_unsupported (external IDs
+# of agents whose platform has no adapter).
+- name: Start the re-collection
+  ansible.builtin.set_fact:
+    aigov_scope_records: []
+    aigov_scope_errors: []
+    aigov_recollect_unsupported: >-
+      {{ aigov_recollect_agents | rejectattr('platform', 'in', aigov_discovery_adapters) | map(attribute='external_id') | list }}
+    aigov_recollect_runtimes: "{{ aigov_recollect_agents | selectattr('platform', 'equalto', 'aws.bedrock_agentcore_runtime') | list }}"
+    aigov_recollect_classic: "{{ aigov_recollect_agents | selectattr('platform', 'equalto', 'aws.bedrock_agents_classic') | list }}"
+
+- name: Re-collect the AgentCore runtimes, one Region at a time
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.discover_aws_agentcore
+  vars:
+    aigov_region: "{{ aigov_recollect_region }}"
+    aigov_account_ref: "{{ (aigov_recollect_runtimes | selectattr('region', 'equalto', aigov_recollect_region) | first).account_ref }}"
+    aigov_agentcore_runtime_ids: >-
+      {{ aigov_recollect_runtimes | selectattr('region', 'equalto', aigov_recollect_region) | map(attribute='external_id') | list }}
+  loop: "{{ aigov_recollect_runtimes | map(attribute='region') | unique | list }}"
+  loop_control:
+    loop_var: aigov_recollect_region
+
+# Bedrock Agents Classic agent names are unique in an account and Region; the records are matched by ID below.
+- name: Re-collect the Bedrock Agents Classic agents, one Region at a time
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.discover_aws_bedrock_agents
+  vars:
+    aigov_region: "{{ aigov_recollect_region }}"
+    aigov_account_ref: "{{ (aigov_recollect_classic | selectattr('region', 'equalto', aigov_recollect_region) | first).account_ref }}"
+    aigov_classic_agent_names: >-
+      {{ aigov_recollect_classic | selectattr('region', 'equalto', aigov_recollect_region) | map(attribute='name') | list }}
+  loop: "{{ aigov_recollect_classic | map(attribute='region') | unique | list }}"
+  loop_control:
+    loop_var: aigov_recollect_region
+
+- name: Keep only the requested agents
+  ansible.builtin.set_fact:
+    aigov_scope_records: >-
+      {{ aigov_scope_records | selectattr('external_id', 'in', aigov_recollect_agents | map(attribute='external_id') | list) | list }}

@@ -1,0 +1,45 @@
+---
+# Dry run (check mode, read-only discovery role session aigov_aws) of the selected Bedrock Agents Classic action (T2.06).
+# Inputs: aigov_ctx (finding context), aigov_classic (filter remediation_classic_targets), aigov_authz.selected_action.
+# Registers aigov_dry_groups, aigov_dry_aliases or aigov_dry_btags. Used by plan.yml and playbooks/e2e/classic_remediation_local.yml.
+- name: Dry-run bedrock_disable_action_group
+  when: aigov_authz.selected_action == 'bedrock_disable_action_group'
+  mlowcher61.ai_governance.bedrock_agent_action_group_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    agent_id: "{{ aigov_ctx.external_id }}"
+    action_group_ids: "{{ aigov_classic.disable | map(attribute='id') | list }}"
+    state: DISABLED
+  check_mode: true
+  register: aigov_dry_groups
+
+- name: Dry-run bedrock_pause_agent_alias
+  when: aigov_authz.selected_action == 'bedrock_pause_agent_alias'
+  mlowcher61.ai_governance.bedrock_agent_alias_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    agent_id: "{{ aigov_ctx.external_id }}"
+    alias_id: "{{ item.id }}"
+    invocation_state: REJECT_INVOCATIONS
+  loop: "{{ aigov_classic.pause }}"
+  loop_control:
+    label: "{{ item.name }}"
+  check_mode: true
+  register: aigov_dry_aliases
+
+- name: Dry-run bedrock_apply_governance_tags
+  when: aigov_authz.selected_action == 'bedrock_apply_governance_tags'
+  mlowcher61.ai_governance.bedrock_agent_tags:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_ctx.region }}"
+    resource_arn: "{{ aigov_ctx.resource_ref }}"
+    tags: "{{ aigov_ctx | mlowcher61.ai_governance.remediation_governance_tags }}"
+    purge_tags: false
+  check_mode: true
+  register: aigov_dry_btags

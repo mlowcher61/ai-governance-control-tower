@@ -1,5 +1,8 @@
 ---
-# Read the execution role and the runtime tags with the remediation role session (aigov_aws); sets aigov_state.
+# Read the current state with the remediation role session (aigov_aws); sets aigov_state:
+#   identity       the execution role
+#   runtime_tags   AgentCore runtime tags; agent_tags: Bedrock agent tags; resource_tags: the one of the agent's platform
+#   classic        Bedrock Agents Classic: the remediated action groups and aliases (planned_change), read in check mode
 - name: Read the execution role
   mlowcher61.ai_governance.iam_role_permissions_info:
     access_key: "{{ aigov_aws.access_key }}"
@@ -22,6 +25,10 @@
   register: aigov_state_runtime
   when: aigov_ctx.platform == 'aws.bedrock_agentcore_runtime'
 
+- name: Read the Bedrock Agents Classic state
+  when: aigov_ctx.platform == 'aws.bedrock_agents_classic'
+  ansible.builtin.include_tasks: classic_read_state.yml
+
 - name: Check the state was read completely
   ansible.builtin.assert:
     that:
@@ -34,3 +41,8 @@
     aigov_state:
       identity: "{{ aigov_state_role.identity }}"
       runtime_tags: "{{ aigov_state_runtime.tags_before | default({}) }}"
+      agent_tags: "{{ (aigov_classic_now | default({})).agent_tags | default({}) }}"
+      resource_tags: >-
+        {{ (aigov_classic_now | default({})).agent_tags | default({}) if aigov_ctx.platform == 'aws.bedrock_agents_classic'
+           else aigov_state_runtime.tags_before | default({}) }}
+      classic: "{{ (aigov_classic_now | default({})).classic | default(none) }}"

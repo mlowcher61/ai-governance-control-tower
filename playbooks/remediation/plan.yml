@@ -2,7 +2,9 @@
 # AI Governance - Plan Remediation (task T2.04, WF-02 node activity_plan; docs/plan/04 sections 4.4, 4.5, 7.2)
 #
 # For one open finding:
-#   1. read the finding context and capture the PRE-STATE (execution role permissions, runtime tags) read-only;
+#   1. read the finding context and capture the PRE-STATE read-only: execution role permissions, plus the runtime tags
+#      (AgentCore) or the re-collected agent (Bedrock Agents Classic, T2.06: tags, action groups, aliases, and the
+#      targets - the unapproved high-risk action groups to disable and the aliases that accept invocations);
 #   2. derive the actions that fit the pre-state, and ask OPA for authorization (governance.remediation.authz);
 #   3. DRY RUN the selected action with the real modules in check mode;
 #   4. check the AI recommendation (schemas/ai-recommendation.v1.json; advisory) and compute the blast radius;
@@ -126,12 +128,59 @@
           register: aigov_pre_runtime
           when: aigov_ctx.platform == 'aws.bedrock_agentcore_runtime'
 
+        - name: Capture the Bedrock Agents Classic agent (pre-state and targets)
+          when: aigov_ctx.platform == 'aws.bedrock_agents_classic'
+          block:
+            - name: Read the agent's stored policy input (registration and approved tools)
+              ansible.builtin.include_role:
+                name: mlowcher61.ai_governance.inventory_api
+                tasks_from: view
+              vars:
+                aigov_api_view: evaluation_inputs
+                aigov_api_query: "agent_id=eq.{{ aigov_ctx.agent_id }}"
+
+            - name: Keep the stored input
+              ansible.builtin.set_fact:
+                aigov_stored: "{{ aigov_api_response[0].input }}"
+
+            - name: Read the high-risk tool signatures from OPA
+              ansible.builtin.uri:
+                url: "{{ aigov_opa_url }}/v1/data/governance/config/high_risk_tool_signatures"
+              register: aigov_opa_high_risk
+
+            - name: Prepare the re-collection
+              ansible.builtin.set_fact:
+                aigov_session: "{{ aigov_aws }}"
+                aigov_collected_at: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+              no_log: true
+
+            - name: Re-collect the agent from AWS
+              ansible.builtin.include_role:
+                name: mlowcher61.ai_governance.discover_ai_agents
+                tasks_from: recollect
+              vars:
+                aigov_recollect_agents: "{{ [aigov_stored.agent] }}"
+
+            - name: Check the agent was found
+              ansible.builtin.assert:
+                that: aigov_scope_records | length == 1
+                fail_msg: "Agent {{ aigov_ctx.agent_name }} was not found in AWS: {{ aigov_scope_errors | to_json }}"
+                quiet: true
+
+            - name: Work out the targets (filter remediation_classic_targets)
+              ansible.builtin.set_fact:
+                aigov_classic: >-
+                  {{ aigov_scope_records[0] | mlowcher61.ai_governance.remediation_classic_targets(
+                       aigov_opa_high_risk.json.result, (aigov_stored.registration | default({}, true)).approved_tools | default([])) }}
+
         - name: Assemble the pre-state
           ansible.builtin.set_fact:
             aigov_pre_state: >-
               {{ {'identity': aigov_pre_role.identity, 'identity_evidence': aigov_pre_role.evidence_status,
                   'runtime_tags': ((aigov_pre_runtime.runtimes | default([{}]))[0] | default({})).tags | default({}),
-                  'captured_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')} }}
+                  'captured_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')}
+                 | combine({'agent_tags': aigov_classic.agent_tags, 'action_groups': aigov_classic.action_groups,
+                            'aliases': aigov_classic.aliases} if aigov_classic is defined else {}) }}
 
         # ---- 2. Authorization ------------------------------------------------------------------------------
         - name: Ask OPA whether and how the finding may be remediated
@@ -148,7 +197,7 @@
                       'remediation_attempts': aigov_ctx.remediation_attempts, 'cooldown_active': aigov_ctx.cooldown_active,
                       'exempt': aigov_ctx.exempt,
                       'applicable_actions': aigov_pre_state.identity | mlowcher61.ai_governance.remediation_applicable_actions(
-                                              aigov_admin_arns, aigov_ctx.platform)} }}
+                                              aigov_admin_arns, aigov_ctx.platform, aigov_classic | default(none))} }}
           register: aigov_authz_raw
 
         - name: Keep the decision
@@ -202,6 +251,10 @@
               check_mode: true
               register: aigov_dry_tags
 
+            - name: Dry-run the Bedrock Agents Classic action
+              when: aigov_authz.selected_action is match('^bedrock_')
+              ansible.builtin.include_tasks: tasks/classic_dry_run.yml
+
         - name: Record the planned change
           vars:
             sel: "{{ aigov_authz.selected_action }}"
@@ -213,12 +266,20 @@
                  | combine({'boundary_before': aigov_dry_boundary.boundary_before, 'boundary_after': aigov_gov.AgentRuntimeBoundaryPolicyArn}
                            if sel == 'iam_apply_permissions_boundary' else {})
                  | combine({'tags_add': aigov_dry_tags.added} if sel == 'agentcore_apply_governance_tags' else {})
+                 | combine({'action_groups': aigov_classic.disable} if sel == 'bedrock_disable_action_group' else {})
+                 | combine({'aliases': aigov_classic.pause} if sel == 'bedrock_pause_agent_alias' else {})
+                 | combine({'tags_add': aigov_dry_btags.added} if sel == 'bedrock_apply_governance_tags' else {})
                  if aigov_authz.route_precheck == 'eligible' and sel in aigov_catalog else {'action': sel} }}
             # true when the action has a check-mode implementation here and it reported the change
             aigov_dry_run_ok: >-
               {{ (aigov_authz.selected_action == 'iam_replace_managed_policy' and aigov_dry_iam is succeeded and aigov_dry_iam.changed)
                          or (aigov_authz.selected_action == 'iam_apply_permissions_boundary' and aigov_dry_boundary is succeeded)
-                         or (aigov_authz.selected_action == 'agentcore_apply_governance_tags' and aigov_dry_tags is succeeded) }}
+                         or (aigov_authz.selected_action == 'agentcore_apply_governance_tags' and aigov_dry_tags is succeeded)
+                         or (aigov_authz.selected_action == 'bedrock_disable_action_group' and aigov_dry_groups is succeeded
+                             and aigov_dry_groups.changed)
+                         or (aigov_authz.selected_action == 'bedrock_pause_agent_alias' and aigov_dry_aliases is succeeded
+                             and (aigov_dry_aliases.results | default([]) | selectattr('changed') | list | length) > 0)
+                         or (aigov_authz.selected_action == 'bedrock_apply_governance_tags' and aigov_dry_btags is succeeded) }}
 
         # ---- 4. AI recommendation (advisory) and blast radius ----------------------------------------------------
         # The AI step is advisory and may fail (WF-02 continues on failure): anything that is not a JSON object counts

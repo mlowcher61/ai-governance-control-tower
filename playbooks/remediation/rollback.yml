@@ -8,7 +8,8 @@
 #   2. Rollback plan (filter remediation_rollback_plan), from the pre-state and what AWS shows now:
 #        nothing   - already at the pre-state;
 #        automated - every step is allowed to AIGovRemediationRole (detach the approved policy after a partial failure,
-#                    remove a boundary that was not there, undo governance tags);
+#                    remove a boundary that was not there, undo governance tags, and for Bedrock Agents Classic (T2.06)
+#                    re-enable the disabled action groups or resume the paused aliases);
 #        manual    - a step would re-attach a non-approved policy (for example AdministratorAccess), set another
 #                    boundary or recreate an inline policy. The remediation role is denied these BY DESIGN (open question
 #                    Q-11, decision a): nothing is changed, the steps are listed and audited for a person to do.
@@ -115,9 +116,10 @@
           ansible.builtin.set_fact:
             aigov_plan: >-
               {{ aigov_rem.action_type | mlowcher61.ai_governance.remediation_rollback_plan(
-                   aigov_rem.pre_state, aigov_state.identity, aigov_state.runtime_tags,
+                   aigov_rem.pre_state, aigov_state.identity, aigov_state.resource_tags,
                    aigov_gov.ApprovedAgentRuntimePolicyArn, aigov_gov.AgentRuntimeBoundaryPolicyArn,
-                   ((aigov_rem.post_state | default({}, true)).action_result | default({})).detail.tags_added | default({})) }}
+                   ((aigov_rem.post_state | default({}, true)).action_result | default({})).detail.tags_added | default({}),
+                   current_classic=aigov_state.classic) }}
 
         - name: Keep the plan
           ansible.builtin.set_fact:
@@ -162,7 +164,7 @@
           register: aigov_rb_iam
 
         - name: Restore the runtime tags
-          when: aigov_plan.mode == 'automated' and aigov_plan.tags is not none
+          when: aigov_plan.mode == 'automated' and aigov_plan.tags is not none and aigov_ctx.platform == 'aws.bedrock_agentcore_runtime'
           mlowcher61.ai_governance.agentcore_runtime_tags:
             access_key: "{{ aigov_aws.access_key }}"
             secret_key: "{{ aigov_aws.secret_key }}"
@@ -173,6 +175,10 @@
             purge_tags: true
           register: aigov_rb_tags
 
+        - name: Restore the Bedrock Agents Classic agent (tags, action groups, aliases)
+          when: aigov_plan.mode == 'automated' and aigov_ctx.platform == 'aws.bedrock_agents_classic'
+          ansible.builtin.include_tasks: tasks/classic_rollback.yml
+
         - name: Re-read the state after the rollback
           when: aigov_phase == 'rollback'
           ansible.builtin.include_tasks: tasks/rollback_read_state.yml
@@ -182,9 +188,10 @@
           vars:
             aigov_left: >-
               {{ aigov_rem.action_type | mlowcher61.ai_governance.remediation_rollback_plan(
-                   aigov_rem.pre_state, aigov_state.identity, aigov_state.runtime_tags,
+                   aigov_rem.pre_state, aigov_state.identity, aigov_state.resource_tags,
                    aigov_gov.ApprovedAgentRuntimePolicyArn, aigov_gov.AgentRuntimeBoundaryPolicyArn,
-                   ((aigov_rem.post_state | default({}, true)).action_result | default({})).detail.tags_added | default({})) }}
+                   ((aigov_rem.post_state | default({}, true)).action_result | default({})).detail.tags_added | default({}),
+                   current_classic=aigov_state.classic) }}
           ansible.builtin.assert:
             that: aigov_left.mode == 'nothing'
             fail_msg: "The pre-state is not restored: {{ aigov_left.summary | join('; ') }}"
@@ -195,7 +202,9 @@
           ansible.builtin.set_fact:
             aigov_rb: >-
               {{ aigov_rb | combine({'status': 'rolled_back',
-                                     'changed': 'yes' if (aigov_rb_iam.changed | default(false)) or (aigov_rb_tags.changed | default(false)) else 'no'}) }}
+                                     'changed': 'yes' if (aigov_rb_iam.changed | default(false)) or (aigov_rb_tags.changed | default(false))
+                                                or (aigov_rb_btags.changed | default(false)) or (aigov_rb_groups.changed | default(false))
+                                                or (aigov_rb_aliases.changed | default(false)) else 'no'}) }}
 
         - name: Report the manual rollback
           when: aigov_plan.mode == 'manual'
@@ -223,6 +232,7 @@
                   'aap_job_id': (tower_job_id | default(awx_job_id) | default(0)) | int,
                   'post_state': (aigov_rem.post_state | default({}, true)) | combine({'rollback': {
                       'identity': aigov_state.identity | default(none), 'runtime_tags': aigov_state.runtime_tags | default({}),
+                      'agent_tags': aigov_state.agent_tags | default({}), 'classic': aigov_state.classic | default({}),
                       'summary': aigov_rb.summary, 'captured_at': now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ')}})}
                  | combine({'error': {'phase': 'rollback', 'message': aigov_rb.error_summary}} if aigov_rb.status == 'rollback_failed' else {}) }}
       rescue:

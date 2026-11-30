@@ -22,6 +22,15 @@
 {% for k, v in (aigov_planned.tags_add | default({})).items() %}
 - add the tag `{{ k }}={{ v }}`
 {% endfor %}
+{% for g in aigov_planned.action_groups | default([]) %}
+- disable the action group `{{ g.name }}` (`{{ g.parent_signature | default('-', true) }}`) on the DRAFT version, then prepare the agent
+{% endfor %}
+{% if aigov_planned.action_groups | default([]) and (aigov_pre_state.aliases | default([]) | rejectattr('versions', 'equalto', ['DRAFT']) | list) %}
+- note: aliases routed to a numbered version ({{ aigov_pre_state.aliases | rejectattr('versions', 'equalto', ['DRAFT']) | map(attribute='name') | join(', ') }}) keep the tool until a new version is created; pausing the alias stops them
+{% endif %}
+{% for a in aigov_planned.aliases | default([]) %}
+- pause the alias `{{ a.name }}` (version {{ a.versions | join(', ') }}): `{{ a.invocation_state }}` -> `REJECT_INVOCATIONS`; callers of this alias get an error until it is resumed
+{% endfor %}
 
 **Blast radius:** {{ aigov_blast.detail }}
 

@@ -1,0 +1,22 @@
+---
+# bedrock_disable_action_group (task T2.06): set the planned high-risk action groups to DISABLED on the DRAFT version,
+# keeping their definitions (built-in signature, executor, schema), then prepare the agent once and wait until it is
+# PREPARED. The targets are the remediation's planned_change.action_groups, chosen by Plan Remediation from the live state
+# (what AIGOV-TOOL-001 fails on). Aliases routed to numbered versions keep the tool until a new version is created; pause
+# the alias (bedrock_pause_agent_alias) to stop those.
+- name: Disable the planned action groups and prepare the agent
+  mlowcher61.ai_governance.bedrock_agent_action_group_state:
+    access_key: "{{ aigov_aws.access_key }}"
+    secret_key: "{{ aigov_aws.secret_key }}"
+    session_token: "{{ aigov_aws.session_token }}"
+    region: "{{ aigov_action_region }}"
+    agent_id: "{{ aigov_action_context.external_id }}"
+    action_group_ids: "{{ aigov_action_plan.action_groups | map(attribute='id') | list }}"
+    state: DISABLED
+  register: aigov_ag
+
+- name: Report the change
+  ansible.builtin.set_fact:
+    aigov_action_result:
+      changed: "{{ aigov_ag.changed }}"
+      detail: {action_groups: "{{ aigov_ag.action_groups }}", agent_status: "{{ aigov_ag.agent_status }}"}

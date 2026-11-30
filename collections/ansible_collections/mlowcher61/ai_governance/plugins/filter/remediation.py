@@ -91,9 +91,8 @@ def reassessment_outcome(result, policy_id, platform=None):
             assessment = {"pass": "compliant", "not_applicable": "compliant", "fail": "noncompliant",
                           "unknown": "missing_evidence"}.get(decision, "error")
             rem = r.get("remediation") or {}
-            platform = platform or ""
-            actions = [a for a in rem.get("action_types") or []
-                       if not (platform == "aws.bedrock_agentcore_runtime" and a.startswith("bedrock_"))]
+            other = {"aws.bedrock_agentcore_runtime": "bedrock_", "aws.bedrock_agents_classic": "agentcore_"}.get(platform or "")
+            actions = [a for a in rem.get("action_types") or [] if not (other and a.startswith(other))]
             return dict(assessment=assessment, decision=decision, severity=r.get("severity"),
                         candidate_actions=actions, remediation_summary=rem.get("summary") or "")
     return dict(assessment="error", decision=None, severity=None)
@@ -109,8 +108,10 @@ def _statement_is_admin(st):
     return any(a in ADMIN_ACTIONS for a in st.get("actions") or []) or bool(st.get("not_actions"))
 
 
-def remediation_applicable_actions(identity, admin_policy_arns, platform):
-    """Catalog actions that fit the real pre-state (which admin grant exists, which platform)."""
+def remediation_applicable_actions(identity, admin_policy_arns, platform, classic_targets=None):
+    """Catalog actions that fit the real pre-state (which admin grant exists, which platform). For Bedrock Agents Classic,
+    classic_targets (filter remediation_classic_targets) limits the alias pause to agents with an alias to pause and the
+    action group disable to agents with an enabled, unapproved high-risk action group; without it both are listed."""
     identity = identity or {}
     policies = identity.get("policies") or []
     out = []
@@ -123,8 +124,35 @@ def remediation_applicable_actions(identity, admin_policy_arns, platform):
     if platform == "aws.bedrock_agentcore_runtime":
         out.append("agentcore_apply_governance_tags")
     if platform == "aws.bedrock_agents_classic":
-        out += ["bedrock_apply_governance_tags", "bedrock_pause_agent_alias", "bedrock_disable_action_group"]
+        out.append("bedrock_apply_governance_tags")
+        if classic_targets is None or classic_targets.get("pause"):
+            out.append("bedrock_pause_agent_alias")
+        if classic_targets is None or classic_targets.get("disable"):
+            out.append("bedrock_disable_action_group")
     return out
+
+
+TEST_ALIAS_ID = "TSTALIASID"
+
+
+def remediation_classic_targets(record, high_risk_signatures=None, approved_tools=None):
+    """Pre-state and targets of the Bedrock Agents Classic actions (task T2.06), from a freshly collected discovery record.
+
+    agent_tags, action_groups (id, name, state, parent_signature) and aliases (id, name, invocation_state, versions) are the
+    pre-state. disable: the action groups AIGOV-TOOL-001 fails on (a high-risk built-in signature, not DISABLED, not in the
+    registration's approved_tools). pause: the aliases that accept invocations; the test alias (TSTALIASID, routed to DRAFT)
+    cannot be updated and is never a target."""
+    record = record or {}
+    high, approved = set(high_risk_signatures or []), set(approved_tools or [])
+    groups = [dict(id=t.get("external_id"), name=t.get("name"), state=str(t.get("state") or "ENABLED").upper(),
+                   parent_signature=t.get("parent_signature"))
+              for t in record.get("tools") or [] if t.get("type") == "action_group"]
+    aliases = [dict(id=a.get("id"), name=a.get("name"), invocation_state=a.get("invocation_state") or "ACCEPT_INVOCATIONS",
+                    versions=list(a.get("versions") or []))
+               for a in (record.get("attributes") or {}).get("aliases") or []]
+    disable = [g for g in groups if g["parent_signature"] in high and g["state"] != "DISABLED" and g["parent_signature"] not in approved]
+    pause = [a for a in aliases if a["invocation_state"] != "REJECT_INVOCATIONS" and a["id"] != TEST_ALIAS_ID]
+    return dict(agent_tags=dict(record.get("tags") or {}), action_groups=groups, aliases=aliases, disable=disable, pause=pause)
 
 
 def _principals(statement):
@@ -173,7 +201,8 @@ def remediation_ai_check(recommendation, recommendation_errors, decision):
 
 
 def remediation_governance_tags(context):
-    """Tags for agentcore_apply_governance_tags: registry values when registered, else quarantine tags.
+    """Tags for agentcore_apply_governance_tags and bedrock_apply_governance_tags: registry values when registered, else
+    quarantine tags.
     Owner values are never invented (docs/plan/04 section 6.1)."""
     reg = context.get("registration") or None
     if reg:
@@ -245,17 +274,45 @@ def _inline_names(identity):
     return sorted(p.get("name") or p.get("ref") for p in (identity or {}).get("policies") or [] if p.get("type") == "inline")
 
 
+def _was_read(result):
+    return isinstance(result, dict) and not result.get("skipped") and not result.get("failed")
+
+
+def remediation_classic_state(action_groups_read=None, aliases_read=None):
+    """The current state of the remediated Bedrock Agents Classic resources, from bedrock_agent_action_group_state and a
+    loop of bedrock_agent_alias_state run in check mode (how Rollback reads them). A part that was not read (skipped task)
+    is None, which makes the rollback plan manual instead of assuming nothing changed."""
+    groups = ([dict(id=g.get("action_group_id"), state=g.get("state_before")) for g in action_groups_read.get("action_groups") or []]
+              if _was_read(action_groups_read) else None)
+    aliases = ([dict(id=(r.get("alias") or {}).get("alias_id") or (r.get("item") or {}).get("id"), invocation_state=r.get("state_before"))
+                for r in aliases_read.get("results") or [] if not r.get("skipped")]
+               if _was_read(aliases_read) else None)
+    return dict(action_groups=groups, aliases=aliases)
+
+
+def _restore_states(pre_items, current_items, key):
+    """Entries whose current state differs from the pre-state: [{id, name, <key>: pre-state value, current}]."""
+    pre = dict((i.get("id"), i) for i in pre_items or [])
+    return [dict(id=c.get("id"), name=(pre[c.get("id")].get("name") or c.get("name")), current=c.get(key),
+                 **{key: pre[c.get("id")].get(key)})
+            for c in current_items or [] if c.get("id") in pre and c.get(key) != pre[c.get("id")].get(key)]
+
+
 def remediation_rollback_plan(action_type, pre_state, current_identity, current_tags, approved_policy_arn,
-                              boundary_policy_arn, tags_added=None):
+                              boundary_policy_arn, tags_added=None, current_classic=None):
     """How to restore the pre-state (docs/plan/04 section 9.2, open question Q-11 decision a).
 
     mode: nothing (already at the pre-state), automated (AIGovRemediationRole may do every step), or manual (a step would
     re-attach a non-approved policy, restore a different boundary or recreate an inline policy, which the remediation
-    role is denied by design: a person does it, with the steps listed). Reports the operations to run."""
+    role is denied by design: a person does it, with the steps listed). Reports the operations to run.
+    Bedrock Agents Classic (T2.06): current_tags are the agent tags, and current_classic holds the current state of the
+    remediated action groups ([{id, state}]) and aliases ([{id, invocation_state}]); pre_state has agent_tags,
+    action_groups and aliases."""
     pre_state = pre_state or {}
     pre = pre_state.get("identity") or {}
     cur = current_identity or {}
-    out = dict(mode="nothing", managed_policies=None, boundary=None, tags=None, manual_steps=[], summary=[])
+    out = dict(mode="nothing", managed_policies=None, boundary=None, tags=None, action_groups=None, aliases=None,
+               manual_steps=[], summary=[])
     if action_type in ("iam_replace_managed_policy", "iam_apply_permissions_boundary", "iam_remove_inline_policy"):
         attach = sorted(set(_managed_refs(pre)) - set(_managed_refs(cur)))
         detach = sorted(set(_managed_refs(cur)) - set(_managed_refs(pre)))
@@ -275,8 +332,9 @@ def remediation_rollback_plan(action_type, pre_state, current_identity, current_
             out["summary"].append("recreate inline policies %s from the pre-state documents" % missing)
             out["manual_steps"] += ["recreate inline policy %s from the document saved in the pre-state "
                                     "(the remediation role cannot create policies)" % n for n in missing]
-    elif action_type == "agentcore_apply_governance_tags":
-        pre_tags, cur_tags = pre_state.get("runtime_tags") or {}, dict(current_tags or {})
+    elif action_type in ("agentcore_apply_governance_tags", "bedrock_apply_governance_tags"):
+        where = "runtime" if action_type.startswith("agentcore_") else "agent"
+        pre_tags, cur_tags = pre_state.get(where + "_tags") or {}, dict(current_tags or {})
         keys = sorted(tags_added or {}) or sorted(set(cur_tags) - set(pre_tags))
         wanted = dict(cur_tags)
         for k in keys:
@@ -286,7 +344,19 @@ def remediation_rollback_plan(action_type, pre_state, current_identity, current_
                 wanted.pop(k, None)
         if wanted != cur_tags:
             out["tags"] = wanted
-            out["summary"].append("restore the runtime tags %s" % keys)
+            out["summary"].append("restore the %s tags %s" % (where, keys))
+    elif action_type in ("bedrock_disable_action_group", "bedrock_pause_agent_alias"):
+        kind, key, label = (("action_groups", "state", "action group") if action_type == "bedrock_disable_action_group"
+                            else ("aliases", "invocation_state", "alias"))
+        current = (current_classic or {}).get(kind)
+        if current is None:
+            out["manual_steps"].append("the current state of the %ss was not read; check them in the AWS console" % label)
+        else:
+            restore = _restore_states(pre_state.get(kind), current, key)
+            if restore:
+                out[kind] = restore
+                out["summary"].append("set %s %s back to %s" % (
+                    label, ", ".join(r["name"] or r["id"] for r in restore), "/".join(sorted(set(r[key] for r in restore)))))
     else:
         out["manual_steps"].append("no automated rollback is implemented for %s" % action_type)
     if out["manual_steps"]:
@@ -306,4 +376,6 @@ class FilterModule:
                 "remediation_policy_sets": remediation_policy_sets, "remediation_state_drift": remediation_state_drift,
                 "remediation_probe_check": remediation_probe_check,
                 "remediation_simulation_checks": remediation_simulation_checks,
-                "remediation_rollback_plan": remediation_rollback_plan}
+                "remediation_rollback_plan": remediation_rollback_plan,
+                "remediation_classic_targets": remediation_classic_targets,
+                "remediation_classic_state": remediation_classic_state}

@@ -99,12 +99,6 @@
           ansible.builtin.set_fact:
             aigov_stored: "{{ aigov_api_response[0].input }}"
 
-        - name: Check the platform is supported for re-collection
-          ansible.builtin.assert:
-            that: aigov_stored.agent.platform == 'aws.bedrock_agentcore_runtime'
-            fail_msg: Re-collection is implemented for AgentCore runtimes (platform {{ aigov_stored.agent.platform }}).
-            quiet: true
-
         - name: Read the administrator probe actions from OPA
           ansible.builtin.uri:
             url: "{{ aigov_opa_url }}/v1/data/governance/config/admin_probe_actions"
@@ -151,18 +145,20 @@
           failed_when: false  # the decision is made below from the re-collected evidence
 
         # ---- 2. Independent re-collection and OPA evaluation (purpose verification) -----------------------------
-        - name: Re-collect the agent from AWS
+        - name: Re-collect the agent from AWS (AgentCore runtime or Bedrock Agents Classic agent)
           ansible.builtin.include_role:
-            name: mlowcher61.ai_governance.discover_aws_agentcore
+            name: mlowcher61.ai_governance.discover_ai_agents
+            tasks_from: recollect
           vars:
-            aigov_region: "{{ aigov_stored.agent.region }}"
-            aigov_account_ref: "{{ aigov_stored.agent.account_ref }}"
-            aigov_agentcore_runtime_ids: ["{{ aigov_stored.agent.external_id }}"]
+            aigov_recollect_agents: "{{ [aigov_stored.agent] }}"
 
         - name: Check the agent was found
           ansible.builtin.assert:
             that: aigov_scope_records | length == 1
-            fail_msg: "Runtime {{ aigov_stored.agent.external_id }} was not found in AWS: {{ aigov_scope_errors }}"
+            fail_msg: >-
+              {{ 'Re-collection is not implemented for platform ' ~ aigov_stored.agent.platform ~ '.' if aigov_recollect_unsupported
+                 else 'Agent ' ~ aigov_stored.agent.name ~ ' (' ~ aigov_stored.agent.external_id ~ ') was not found in AWS: '
+                      ~ (aigov_scope_errors | to_json) }}
             quiet: true
 
         - name: Rebuild the policy input with the live state
