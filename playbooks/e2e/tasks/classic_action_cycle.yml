@@ -1,0 +1,137 @@
+---
+# One Bedrock Agents Classic action through plan (dry run), execute (twice) and rollback, against the fake endpoint.
+# Used by classic_remediation_local.yml (loop variable aigov_test_action).
+- name: "Read the agent before - {{ aigov_test_action }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_fake_url }}/_state"
+  register: aigov_s0
+
+# ---- Plan: dry run in check mode -----------------------------------------------------------------------------------
+- name: "Dry-run - {{ aigov_test_action }}"
+  ansible.builtin.include_tasks: ../../remediation/tasks/classic_dry_run.yml
+  vars:
+    aigov_authz: {selected_action: "{{ aigov_test_action }}"}
+
+- name: "Read the agent after the dry run - {{ aigov_test_action }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_fake_url }}/_state"
+  register: aigov_s1
+
+- name: "Check the dry run changed nothing and reported the change - {{ aigov_test_action }}"
+  ansible.builtin.assert:
+    that:
+      - aigov_s1.json == aigov_s0.json
+      - >-
+        (aigov_test_action == 'bedrock_disable_action_group' and aigov_dry_groups.changed)
+        or (aigov_test_action == 'bedrock_pause_agent_alias' and (aigov_dry_aliases.results | selectattr('changed') | list | length) == 1)
+        or (aigov_test_action == 'bedrock_apply_governance_tags' and aigov_dry_btags.changed)
+    quiet: true
+
+- name: "Record the planned change (as plan.yml does) - {{ aigov_test_action }}"
+  ansible.builtin.set_fact:
+    aigov_planned: >-
+      {{ {'action': aigov_test_action, 'target': aigov_ctx.resource_ref}
+         | combine({'action_groups': aigov_classic.disable} if aigov_test_action == 'bedrock_disable_action_group' else {})
+         | combine({'aliases': aigov_classic.pause} if aigov_test_action == 'bedrock_pause_agent_alias' else {})
+         | combine({'tags_add': aigov_dry_btags.added} if aigov_test_action == 'bedrock_apply_governance_tags' else {}) }}
+
+# ---- Execute ------------------------------------------------------------------------------------------------------
+- name: "Execute - {{ aigov_test_action }}"
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.remediate_ai_agent
+    tasks_from: "actions/{{ aigov_test_action }}.yml"
+  vars:
+    aigov_action_region: "{{ aigov_ctx.region }}"
+    aigov_action_context: "{{ aigov_ctx }}"
+    aigov_action_plan: "{{ aigov_planned }}"
+
+- name: "Keep the result of the first run - {{ aigov_test_action }}"
+  ansible.builtin.set_fact:
+    aigov_first_result: "{{ aigov_action_result }}"
+
+- name: "Read the agent after the remediation - {{ aigov_test_action }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_fake_url }}/_state"
+  register: aigov_s2
+
+- name: "Check the remediation changed exactly what was planned - {{ aigov_test_action }}"
+  ansible.builtin.assert:
+    that:
+      - aigov_first_result.changed | bool
+      - aigov_s2.json.definitions == aigov_s0.json.definitions
+      - aigov_s2.json.alias_definitions == aigov_s0.json.alias_definitions
+      - aigov_s2.json.agent_status == 'PREPARED'
+      - >-
+        (aigov_test_action == 'bedrock_disable_action_group'
+         and aigov_s2.json.action_groups == (aigov_s0.json.action_groups | combine({'AGCODEINT2': 'DISABLED'}))
+         and aigov_first_result.detail.agent_status == 'PREPARED')
+        or (aigov_test_action == 'bedrock_pause_agent_alias'
+            and aigov_s2.json.aliases == (aigov_s0.json.aliases | combine({'LIVE000001': 'REJECT_INVOCATIONS'})))
+        or (aigov_test_action == 'bedrock_apply_governance_tags'
+            and aigov_s2.json.tags == (aigov_s0.json.tags | combine(aigov_ctx | mlowcher61.ai_governance.remediation_governance_tags)))
+    fail_msg: "Before {{ aigov_s0.json }}; after {{ aigov_s2.json }}; result {{ aigov_first_result }}"
+    quiet: true
+
+- name: "Execute again - {{ aigov_test_action }}"
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.remediate_ai_agent
+    tasks_from: "actions/{{ aigov_test_action }}.yml"
+  vars:
+    aigov_action_region: "{{ aigov_ctx.region }}"
+    aigov_action_context: "{{ aigov_ctx }}"
+    aigov_action_plan: "{{ aigov_planned }}"
+
+- name: "Check the second run changed nothing - {{ aigov_test_action }}"
+  ansible.builtin.assert:
+    that: not (aigov_action_result.changed | bool)
+    quiet: true
+
+# ---- Rollback -----------------------------------------------------------------------------------------------------
+- name: "Describe the remediation as Rollback reads it - {{ aigov_test_action }}"
+  ansible.builtin.set_fact:
+    aigov_rem:
+      action_type: "{{ aigov_test_action }}"
+      planned_change: "{{ aigov_planned }}"
+      pre_state: "{{ aigov_pre_state }}"
+      post_state: {action_result: "{{ aigov_first_result }}"}
+
+- name: "Read the current state - {{ aigov_test_action }}"
+  ansible.builtin.include_tasks: ../../remediation/tasks/classic_read_state.yml
+
+- name: "Work out the rollback (as rollback.yml does) - {{ aigov_test_action }}"
+  ansible.builtin.set_fact:
+    aigov_plan: >-
+      {{ aigov_rem.action_type | mlowcher61.ai_governance.remediation_rollback_plan(
+           aigov_rem.pre_state, aigov_rem.pre_state.identity, aigov_classic_now.agent_tags, '', '',
+           ((aigov_rem.post_state | default({}, true)).action_result | default({})).detail.tags_added | default({}),
+           current_classic=aigov_classic_now.classic) }}
+
+- name: "Check the rollback is automated - {{ aigov_test_action }}"
+  ansible.builtin.assert:
+    that: aigov_plan.mode == 'automated'
+    fail_msg: "Rollback plan: {{ aigov_plan | to_json }}"
+    quiet: true
+
+- name: "Roll back - {{ aigov_test_action }}"
+  ansible.builtin.include_tasks: ../../remediation/tasks/classic_rollback.yml
+
+- name: "Read the state after the rollback - {{ aigov_test_action }}"
+  ansible.builtin.include_tasks: ../../remediation/tasks/classic_read_state.yml
+
+- name: "Read the agent after the rollback - {{ aigov_test_action }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_fake_url }}/_state"
+  register: aigov_s3
+
+- name: "Check the agent is back at its pre-state - {{ aigov_test_action }}"
+  vars:
+    aigov_left: >-
+      {{ aigov_rem.action_type | mlowcher61.ai_governance.remediation_rollback_plan(
+           aigov_rem.pre_state, aigov_rem.pre_state.identity, aigov_classic_now.agent_tags, '', '',
+           aigov_first_result.detail.tags_added | default({}), current_classic=aigov_classic_now.classic) }}
+  ansible.builtin.assert:
+    that:
+      - aigov_left.mode == 'nothing'
+      - aigov_s3.json == aigov_s0.json
+    fail_msg: "Before {{ aigov_s0.json }}; after the rollback {{ aigov_s3.json }}; left {{ aigov_left }}"
+    quiet: true

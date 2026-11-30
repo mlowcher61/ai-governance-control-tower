@@ -1,0 +1,81 @@
+---
+# Local test of the Bedrock Agents Classic remediation actions and their rollback (task T2.06).
+#
+# The demo account cannot create Bedrock Agents Classic agents (docs/plan/13 Q-01), so the actions are tested against
+# scripts/fake_bedrock_agent.py, which checks every request and response against the AWS API model. The test runs the
+# REAL files of the remediation jobs on the recorded agent policies/fixtures/discovery/claims_triage_classic.json:
+#   Plan      filter remediation_classic_targets, then tasks/classic_dry_run.yml (check mode: nothing may change)
+#   Execute   roles/remediate_ai_agent actions/<action>.yml, twice (the second run must change nothing)
+#   Rollback  tasks/classic_read_state.yml, filter remediation_rollback_plan, tasks/classic_rollback.yml, then read again:
+#             the agent must be back at its pre-state, with every action group and alias definition unchanged.
+# The Inventory API, OPA and the approval step are not part of this test (they are platform-independent and tested in
+# Stage 2); no approval is recorded anywhere.
+#
+#   python3 scripts/fake_bedrock_agent.py --port 4599 &
+#   AWS_ENDPOINT_URL_BEDROCK_AGENT=http://127.0.0.1:4599 ansible-playbook playbooks/e2e/classic_remediation_local.yml
+- name: AI Governance - local test of the Bedrock Agents Classic remediation actions
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_fake_url: "{{ lookup('ansible.builtin.env', 'AWS_ENDPOINT_URL_BEDROCK_AGENT') }}"
+    aigov_record: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/policies/fixtures/discovery/claims_triage_classic.json') | from_json }}"
+    aigov_config: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/policies/data/governance/config/data.json') | from_json }}"
+    aigov_test_actions: [bedrock_disable_action_group, bedrock_pause_agent_alias, bedrock_apply_governance_tags]
+  tasks:
+    - name: Check the fake endpoint is configured
+      ansible.builtin.assert:
+        that: aigov_fake_url is match('^http://127[.]0[.]0[.]1:')
+        fail_msg: Start scripts/fake_bedrock_agent.py and set AWS_ENDPOINT_URL_BEDROCK_AGENT=http://127.0.0.1:<port>.
+        quiet: true
+
+    - name: Reset the fake agent
+      ansible.builtin.uri:
+        url: "{{ aigov_fake_url }}/_reset"
+        method: POST
+
+    - name: Prepare the context, the targets and the pre-state (as Plan Remediation does)
+      ansible.builtin.set_fact:
+        aigov_aws: {access_key: AKIAFAKEFAKEFAKEFAKE, secret_key: fake-secret, session_token: fake-session}
+        aigov_classic: >-
+          {{ aigov_record | mlowcher61.ai_governance.remediation_classic_targets(aigov_config.high_risk_tool_signatures, []) }}
+        aigov_ctx:
+          platform: aws.bedrock_agents_classic
+          region: us-west-1
+          external_id: "{{ aigov_record.external_id }}"
+          resource_ref: "{{ aigov_record.resource_ref }}"
+          finding_id: 00000000-0000-4000-8000-000000000206
+          policy_id: AIGOV-TOOL-001
+          registration: null
+
+    - name: Keep the pre-state
+      ansible.builtin.set_fact:
+        aigov_pre_state: >-
+          {{ {'identity': aigov_record.identity, 'identity_evidence': 'collected', 'agent_tags': aigov_classic.agent_tags,
+              'action_groups': aigov_classic.action_groups, 'aliases': aigov_classic.aliases} }}
+
+    - name: Check the targets are what AIGOV-TOOL-001 fails on and the alias that accepts invocations
+      ansible.builtin.assert:
+        that:
+          - aigov_classic.disable | map(attribute='id') | list == ['AGCODEINT2']
+          - aigov_classic.pause | map(attribute='id') | list == ['LIVE000001']
+        quiet: true
+
+    - name: Test each action - plan, execute twice, roll back
+      ansible.builtin.include_tasks: tasks/classic_action_cycle.yml
+      loop: "{{ aigov_test_actions }}"
+      loop_control:
+        loop_var: aigov_test_action
+
+    - name: Read the operations the fake received
+      ansible.builtin.uri:
+        url: "{{ aigov_fake_url }}/_calls"
+      register: aigov_calls
+
+    - name: Show the result
+      ansible.builtin.debug:
+        msg:
+          tested: "{{ aigov_test_actions }}"
+          aws_calls: "{{ aigov_calls.json.calls | length }}"
+          aws_operations: "{{ aigov_calls.json.calls | unique | sort }}"
