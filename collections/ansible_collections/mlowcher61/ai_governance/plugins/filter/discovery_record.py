@@ -186,7 +186,8 @@ def _action_group_tool(group):
     executor = group.get("action_group_executor") or {}
     return dict(type="action_group", external_id=group["action_group_id"], name=group.get("action_group_name"),
                 state=group.get("action_group_state"), executor_ref=executor.get("lambda") or executor.get("custom_control"),
-                parent_signature=group.get("parent_action_group_signature"), schema_hash=_schema_hash(group),
+                parent_signature=group.get("parent_action_signature") or group.get("parent_action_group_signature"),
+                schema_hash=_schema_hash(group),
                 attributes={"description": group.get("description")} if group.get("description") else {})
 
 

@@ -94,8 +94,13 @@ def test_every_schema_has_examples_or_fixtures():
     assert documents <= covered, f"no examples for {sorted(documents - covered)}"
 
 
-def test_fixtures_cover_the_four_demo_agents():
-    names = {"payments_dispute_assistant", "quick_helper_bot", "hr_faq_agent", "research_runtime"}
+# The recorded Bedrock Agents Classic agent (task T1.05) exists only in the fixtures: the demo account cannot create
+# Classic agents (docs/plan/13 Q-01), so the demo registry does not register it.
+FIXTURE_ONLY_PLATFORMS = {"aws.bedrock_agents_classic"}
+
+
+def test_fixtures_cover_the_demo_agents_and_the_recorded_classic_agent():
+    names = {"payments_dispute_assistant", "quick_helper_bot", "hr_faq_agent", "research_runtime", "claims_triage_classic"}
     assert {p.stem for p in (FIXTURES / "discovery").glob("*.json")} == names
     assert {p.stem for p in (FIXTURES / "inputs").glob("*.json")} == names
 
@@ -158,8 +163,14 @@ def test_registry_files_match_the_contract():
 
 
 def test_registry_files_describe_the_fixture_scenario():
-    """The demo registry and the fixture registry must not drift: same owners, same registrations."""
+    """The demo registry and the fixture registry must not drift: same owners, same registrations (apart from the
+    fixture-only Classic agent and its owner)."""
     files, fixture = load_registry_files(), load(FIXTURES / "registry.json")
+    only = [r for r in fixture["registrations"] if r["match_keys"]["platform"] in FIXTURE_ONLY_PLATFORMS]
+    fixture["registrations"] = [r for r in fixture["registrations"] if r not in only]
+    used = {r["owner_id"] for r in fixture["registrations"]}
+    fixture["owners"] = [o for o in fixture["owners"] if o["id"] in used or o["id"] not in {r["owner_id"] for r in only}]
+    assert only, "the fixture registry should register the recorded Classic agent"
     assert files["owners"] == fixture["owners"]
 
     def strip(regs):

@@ -22,7 +22,7 @@
   ansible.builtin.set_fact:
     aigov_classic_agents: "{{ aigov_classic_agents | selectattr('agent_name', 'in', aigov_classic_agent_names) | list }}"
 
-- name: "Record a listing failure in {{ aigov_region }} (details hidden: the listing carries agent instructions)"
+- name: "Record a listing failure, details hidden because the listing carries agent instructions - {{ aigov_region }}"
   when: aigov_classic_list.failed | default(false)
   ansible.builtin.set_fact:
     aigov_classic_agents: []

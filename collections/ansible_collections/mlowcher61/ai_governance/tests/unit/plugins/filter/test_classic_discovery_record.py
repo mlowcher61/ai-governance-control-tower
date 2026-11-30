@@ -4,6 +4,8 @@ The demo account cannot create Classic agents (maintenance mode, docs/plan/13 Q-
 tested here end to end on recorded (synthetic, API-reference shaped) Bedrock, S3 and IAM responses:
   * GetAgent and ListAgentAliases as amazon.ai.bedrock_agent_info returns them (camel_dict_to_snake_dict),
   * GetAgentActionGroup as amazon.ai.bedrock_agent_action_group_info returns them,
+  (every recorded response is checked against the AWS API model with botocore Stubber, so a wrong field name fails here:
+  GetAgentActionGroup returns the built-in signature as parentActionSignature, found in T2.06),
   * the real bedrock_agent_details_info code on stubbed GetAgent, ListTagsForResource, knowledge base and S3 calls,
 then the filter bedrock_agent_discovery_record. The record must validate against the contract and equal the fixture
 policies/fixtures/discovery/claims_triage_classic.json, which the database contract test and the golden OPA decisions
@@ -46,7 +48,7 @@ ACTION_GROUPS = [
      "actionGroupExecutor": {"lambda": "arn:aws:lambda:us-west-1:111122223333:function:claim-lookup"},
      "apiSchema": {"payload": "openapi: 3.0.0\ninfo: {title: claims, version: '1'}\npaths: {}\n"}, "createdAt": T0, "updatedAt": T1},
     {"agentId": AID, "agentVersion": "DRAFT", "actionGroupId": "AGCODEINT2", "actionGroupName": "code-interpreter",
-     "actionGroupState": "ENABLED", "parentActionGroupSignature": "AMAZON.CodeInterpreter", "createdAt": T0, "updatedAt": T1},
+     "actionGroupState": "ENABLED", "parentActionSignature": "AMAZON.CodeInterpreter", "createdAt": T0, "updatedAt": T1},
 ]
 IDENTITY = {"evidence_status": "collected", "identity": {
     "principal_ref": ROLE, "permissions_boundary_ref": None,
@@ -92,6 +94,14 @@ def _details():
         out = details_mod.collect(agent, s3, AID)
         a.assert_no_pending_responses()
     return out
+
+
+def test_recorded_responses_match_the_aws_api_model():
+    client = boto3.client("bedrock-agent", region_name="us-west-1", aws_access_key_id="x", aws_secret_access_key="x")
+    with Stubber(client) as stub:  # add_response validates each response against the service model
+        stub.add_response("list_agent_aliases", {"agentAliasSummaries": ALIASES})
+        for group in ACTION_GROUPS:
+            stub.add_response("get_agent_action_group", {"agentActionGroup": group})
 
 
 def _record():
