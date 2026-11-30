@@ -147,9 +147,15 @@
           object_retention: true
       register: aigov_retention
 
+    - name: Keep the retention (object_retention.retention: mode, retain_until_date)
+      ansible.builtin.set_fact:
+        aigov_retention_mode: "{{ ((aigov_retention.object_info[0].object_retention | default({})).retention | default({})).mode | default('') }}"
+        aigov_retain_until: >-
+          {{ ((aigov_retention.object_info[0].object_retention | default({})).retention | default({})).retain_until_date | default('') | string }}
+
     - name: Check the retention was applied
       ansible.builtin.assert:
-        that: (aigov_retention.object_info[0].object_retention | default({})).Mode | default('') in ['GOVERNANCE', 'COMPLIANCE']
+        that: aigov_retention_mode in ['GOVERNANCE', 'COMPLIANCE']
         fail_msg: "The stored manifest has no Object Lock retention: {{ aigov_retention.object_info[0] | default({}) }}"
         quiet: true
 
@@ -183,8 +189,6 @@
           'manifest_sha256': aigov_manifest_stat.stat.checksum,
           'storage_uri': ('s3://' ~ aigov_evidence_bucket ~ '/' ~ aigov_pack_prefix ~ '/') if aigov_evidence_upload | bool else '',
           'verified_in_storage': aigov_evidence_upload | bool,
-          'retention_mode': ((aigov_retention.object_info[0].object_retention | default({})).Mode | default(''))
-                            if aigov_evidence_upload | bool else '',
-          'retain_until': ((aigov_retention.object_info[0].object_retention | default({})).RetainUntilDate | default('') | string)
-                          if aigov_evidence_upload | bool else '',
+          'retention_mode': aigov_retention_mode if aigov_evidence_upload | bool else '',
+          'retain_until': aigov_retain_until if aigov_evidence_upload | bool else '',
           'report_id': aigov_api_response.report_id}] }}
