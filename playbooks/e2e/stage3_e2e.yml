@@ -1,0 +1,469 @@
+---
+# AI Governance - Stage 3 End-to-End Test (task T3.12; docs/plan/09 section 6.3, acceptance A3-1 to A3-6)
+#
+# Runs the continuous-governance acceptance on the live platform and records a result per criterion:
+#   setup  Reset Demo Environment (publishes the default profile: remediation off, so every WF-02 a change starts ends
+#          detect_only and no approval is left waiting) + Run Nightly Assessment + Generate Demo Agent Traffic
+#   A3-1   change detection latency: aigov_s3_trials times, a "developer" (the bootstrap user, not a governance role)
+#          grants AdministratorAccess to the COMPLIANT agent's role; the IAM-001 finding must open within
+#          aigov_s3_latency_limit_seconds (P95, nearest rank) through CloudTrail -> EventBridge -> SQS -> EDA -> WF-03;
+#          the revoke must close it again
+#   A3-6   F-20 event pipeline resilience: the EDA activation is disabled, a change is made, the event must wait in SQS
+#          and no finding may appear; after the activation is enabled again the finding must open and then close
+#   A3-2   reconciliation: the scheduled nightly assessment succeeded within 26 h, every active agent was seen within
+#          26 h; drift: discovery while the admin policy is attached and again after the revoke, then Reconcile and
+#          Sweep must attribute the drift to the change events. Missing-agent confirmation is covered by the SQL tests
+#          (database/tests/test_v015_reconcile_sweep.sql): no demo agent is deleted
+#   F-19   audit tamper: never done on the live audit log; the SQL tests prove detection, and Back Up Governance Database
+#          proves the whole live chain intact (its full verification)
+#   A3-4   reporting: Generate Compliance Report (Control Evidence Pack) - every control has a result, the pack is
+#          verified from the evidence bucket (manifest hashes), and the template carries the disclaimer
+#   A3-5   usage and cost: Collect Usage and Cost records usage for the demo agents, with labelled estimates
+#   A3-3   dashboards: Deploy Platform Services' live check - every panel query succeeds, MTTD and MTTR are computed,
+#          and only the panels that are empty by nature in a quiet demo have no data
+#   teardown  aigov_s3_final_profile published again (demo by default; empty to keep detection only)
+#
+# Credentials: the AAP credential (aigov_aap_credential), the AWS bootstrap credential,
+# "AI Governance - Inventory API (evaluator)".
+- name: AI Governance - Stage 3 end-to-end test
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_aws_region: us-west-1
+    aigov_s3_trials: 10
+    aigov_s3_latency_limit_seconds: 300
+    aigov_s3_wait_seconds: 600
+    aigov_s3_f20_hold_seconds: 240
+    aigov_s3_final_profile: demo
+    aigov_s3_agent: payments_dispute_assistant
+    aigov_s3_role: aigov-demo-payments-dispute-assistant
+    aigov_s3_admin_arn: arn:aws:iam::aws:policy/AdministratorAccess
+    aigov_s3_activation: AI Governance - AWS Change Events
+    aigov_s3_events_stack: aigov-events
+    aigov_reset_workflow: AI Governance - Reset Demo Environment
+    # Panels that have no data in a quiet demo by nature (nothing pending, nothing in progress, AgentCore has no tools)
+    aigov_s3_allowed_empty_panels:
+      - Agent Detail / Tools and data sources
+      - Operations / Pending approvals
+      - Operations / Remediations in progress
+    s3_trials: []
+    s3_results: []
+  tasks:
+    - name: Run the acceptance, and restore the platform whatever happens
+      block:
+        # ---- Setup ----------------------------------------------------------------------------------------------
+        - name: Check the Inventory API credential (evaluator)
+          ansible.builtin.include_role:
+            name: mlowcher61.ai_governance.inventory_api
+
+        - name: Connect to AAP with the attached credential
+          ansible.builtin.include_tasks: tasks/aap_connection.yml
+
+        - name: Check the AWS bootstrap credential
+          ansible.builtin.assert:
+            that: lookup('ansible.builtin.env', 'AWS_ACCESS_KEY_ID') | length > 0
+            fail_msg: Attach the AWS bootstrap credential (type Amazon Web Services) to this job template.
+            quiet: true
+
+        - name: Reset the demo (publishes the default profile)
+          ansible.builtin.include_tasks: tasks/s3_aap_workflow.yml
+          vars:
+            s3_wf: "{{ aigov_reset_workflow }}"
+
+        - name: Check the reset succeeded
+          ansible.builtin.assert:
+            that: s3_wf_job.status == 'successful'
+            fail_msg: "Reset Demo Environment (workflow job {{ s3_wf_job.id }}) ended {{ s3_wf_job.status }}."
+            quiet: true
+
+        - name: Make sure the change-event activation runs
+          ansible.builtin.include_tasks: tasks/s3_activation.yml
+          vars:
+            s3_activation_action: enable
+
+        - name: Give the demo agents some usage (read at the end, for A3-5)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Generate Demo Agent Traffic
+
+        - name: Assess every agent (WF-01)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Run Nightly Assessment
+
+        - name: Check the assessment ran
+          ansible.builtin.assert:
+            that: s2_job.status == 'successful'
+            fail_msg: "Run Nightly Assessment (job {{ s2_job.id }}) ended {{ s2_job.status }}."
+            quiet: true
+
+        - name: Read the test agent
+          ansible.builtin.include_role:
+            name: mlowcher61.ai_governance.inventory_api
+            tasks_from: view
+          vars:
+            aigov_api_view: agent_overview
+            aigov_api_query: "select=agent_id,name,identity_ref,open_findings&name=eq.{{ aigov_s3_agent }}"
+
+        - name: Keep the test agent
+          ansible.builtin.set_fact:
+            s3_agent_id: "{{ aigov_api_response[0].agent_id }}"
+            s3_identity_ref: "{{ aigov_api_response[0].identity_ref }}"
+
+        - name: Read the role's baseline policies (bootstrap user)
+          mlowcher61.ai_governance.iam_role_permissions_info:
+            region: "{{ aigov_aws_region }}"
+            role_arn: "{{ s3_identity_ref }}"
+          register: s3_role
+
+        - name: Keep the baseline policies
+          ansible.builtin.set_fact:
+            s3_baseline_policies: >-
+              {{ s3_role.identity.policies | selectattr('type', 'in', ['aws_managed', 'customer_managed']) | map(attribute='ref') | list }}
+
+        - name: Check the test agent is at its compliant baseline
+          ansible.builtin.include_tasks: tasks/s3_wait_finding.yml
+          vars:
+            s3_want: closed
+            s3_change_at: "{{ now().timestamp() }}"
+            aigov_s3_wait_seconds: 10
+
+        - name: Stop when the baseline is not compliant
+          ansible.builtin.assert:
+            that:
+              - s3_seen | bool
+              - aigov_s3_admin_arn not in s3_baseline_policies
+            fail_msg: "{{ aigov_s3_agent }} must start compliant (no IAM-001, no AdministratorAccess); run Reset Demo Environment."
+            quiet: true
+
+        # ---- A3-1 Change detection latency -----------------------------------------------------------------------
+        - name: A3-1 trials
+          ansible.builtin.include_tasks: tasks/s3_trial.yml
+          loop: "{{ range(1, aigov_s3_trials | int + 1) | list }}"
+          loop_control:
+            loop_var: s3_trial
+
+        - name: A3-1 result (P95 by nearest rank)
+          vars:
+            s3_detect_sorted: "{{ s3_trials | map(attribute='detect_seconds') | map('int') | sort }}"
+            s3_rank: "{{ ((0.95 * (s3_detect_sorted | length)) | round(0, 'ceil') | int) - 1 }}"
+            s3_p95: "{{ (s3_detect_sorted[s3_rank | int] | int) if (s3_detect_sorted | map('int') | min | int) >= 0 else -1 }}"
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'A3-1 change detection latency',
+                                'passed': (s3_p95 | int) >= 0 and (s3_p95 | int) <= (aigov_s3_latency_limit_seconds | int),
+                                'detail': 'P95 ' ~ s3_p95 ~ ' s, median ' ~ s3_detect_sorted[(s3_detect_sorted | length) // 2] ~ ' s, min '
+                                          ~ (s3_detect_sorted | min) ~ ' s, max ' ~ (s3_detect_sorted | max) ~ ' s over '
+                                          ~ (s3_detect_sorted | length) ~ ' trials (limit ' ~ aigov_s3_latency_limit_seconds ~ ' s); close '
+                                          ~ (s3_trials | map(attribute='close_seconds') | list | join('/')) ~ ' s'}] }}
+
+        # ---- A3-6 F-20 Event pipeline resilience -------------------------------------------------------------------
+        - name: F-20 read the change-event queue
+          amazon.aws.cloudformation_info:
+            stack_name: "{{ aigov_s3_events_stack }}"
+            region: "{{ aigov_aws_region }}"
+          register: s3_events_stack
+
+        - name: F-20 disable the activation (the event pipeline is down)
+          ansible.builtin.include_tasks: tasks/s3_activation.yml
+          vars:
+            s3_activation_action: disable
+
+        - name: F-20 grant AdministratorAccess while the pipeline is down
+          ansible.builtin.include_tasks: tasks/s3_iam_change.yml
+          vars:
+            s3_change: grant
+
+        # Counts only (max_messages 0): reading messages would count as a receive and push them toward the DLQ
+        - name: F-20 wait until the event waits in the queue
+          mlowcher61.ai_governance.sqs_messages_info:
+            region: "{{ aigov_aws_region }}"
+            queue_url: "{{ s3_events_stack.cloudformation[aigov_s3_events_stack].stack_outputs.QueueUrl }}"
+            max_messages: 0
+          register: s3_queue
+          until: (s3_queue.approximate_messages | int) > 0
+          retries: "{{ (aigov_s3_f20_hold_seconds | int / 10) | int }}"
+          delay: 10
+          failed_when: false
+
+        - name: F-20 check no finding appeared while the pipeline was down
+          ansible.builtin.include_tasks: tasks/s3_wait_finding.yml
+          vars:
+            s3_want: closed
+            aigov_s3_wait_seconds: 10
+
+        - name: F-20 keep the outage observations
+          ansible.builtin.set_fact:
+            s3_f20_waiting: "{{ s3_queue.approximate_messages | default(0) | int }}"
+            s3_f20_no_finding: "{{ s3_seen | bool }}"
+
+        - name: F-20 enable the activation again
+          ansible.builtin.include_tasks: tasks/s3_activation.yml
+          vars:
+            s3_activation_action: enable
+
+        - name: F-20 measure from the restart
+          ansible.builtin.set_fact:
+            s3_change_at: "{{ now().timestamp() }}"
+
+        - name: F-20 wait for the finding after the restart
+          ansible.builtin.include_tasks: tasks/s3_wait_finding.yml
+          vars:
+            s3_want: open
+
+        - name: F-20 keep the recovery
+          ansible.builtin.set_fact:
+            s3_f20_recovered: "{{ s3_seen | bool }}"
+            s3_f20_after: "{{ s3_latency }}"
+
+        - name: F-20 revoke
+          ansible.builtin.include_tasks: tasks/s3_iam_change.yml
+          vars:
+            s3_change: revoke
+
+        - name: F-20 wait for the finding to close
+          ansible.builtin.include_tasks: tasks/s3_wait_finding.yml
+          vars:
+            s3_want: closed
+
+        - name: F-20 result
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'A3-6 event pipeline resilience (F-20)',
+                                'passed': (s3_f20_waiting | int) > 0 and s3_f20_no_finding | bool and s3_f20_recovered | bool and s3_seen | bool,
+                                'detail': s3_f20_waiting ~ ' event(s) waited in SQS while the activation was off, no finding meanwhile: '
+                                          ~ s3_f20_no_finding ~ '; finding opened ' ~ s3_f20_after ~ ' s after the restart: '
+                                          ~ s3_f20_recovered ~ '; closed after the revoke: ' ~ s3_seen}] }}
+
+        # ---- A3-2 Reconciliation -----------------------------------------------------------------------------------
+        - name: A3-2 find the last scheduled nightly assessment
+          ansible.builtin.uri:
+            url: >-
+              {{ aigov_aap_url }}/api/controller/v2/jobs/?name={{ 'AI Governance - Run Nightly Assessment' | urlencode
+              }}&launch_type=scheduled&order_by=-id&page_size=1
+            headers: "{{ aigov_aap_auth_headers }}"
+            url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+            url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+            force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+            validate_certs: "{{ aigov_aap_verify }}"
+          register: s3_nightly
+          no_log: true
+
+        - name: A3-2 read every active agent's last sighting
+          ansible.builtin.include_role:
+            name: mlowcher61.ai_governance.inventory_api
+            tasks_from: view
+          vars:
+            aigov_api_view: agent_overview
+            aigov_api_query: "select=name,last_seen_at,missing_since&missing_since=is.null"
+
+        - name: A3-2 keep the agents
+          ansible.builtin.set_fact:
+            s3_agents: "{{ aigov_api_response }}"
+            s3_nightly_job: "{{ s3_nightly.json.results | first | default({}) }}"
+
+        - name: A3-2 sweep first (drift is explained since the previous sweep)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Reconcile and Sweep
+
+        - name: A3-2 drift - grant AdministratorAccess
+          ansible.builtin.include_tasks: tasks/s3_iam_change.yml
+          vars:
+            s3_change: grant
+
+        - name: A3-2 drift - wait for the event-triggered assessment (the change event must exist before the snapshot)
+          ansible.builtin.include_tasks: tasks/s3_wait_finding.yml
+          vars:
+            s3_want: open
+
+        - name: A3-2 drift - discovery sees the admin policy (new snapshot)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Discover AI Agents
+
+        - name: A3-2 drift - revoke
+          ansible.builtin.include_tasks: tasks/s3_iam_change.yml
+          vars:
+            s3_change: revoke
+
+        - name: A3-2 drift - wait for the finding to close
+          ansible.builtin.include_tasks: tasks/s3_wait_finding.yml
+          vars:
+            s3_want: closed
+
+        - name: A3-2 drift - discovery sees the baseline again (new snapshot)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Discover AI Agents
+
+        - name: A3-2 drift - sweep explains the drift
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Reconcile and Sweep
+
+        - name: A3-2 result
+          vars:
+            s3_nightly_age_h: >-
+              {{ (((now(utc=true) - (s3_nightly_job.finished | default('1970-01-01T00:00:00', true) | regex_replace('[.].*$|Z$', '')
+                   | to_datetime('%Y-%m-%dT%H:%M:%S'))).total_seconds()) / 3600) | round(1) }}
+            # active agents not seen by discovery within 26 hours (timestamps are UTC)
+            s3_stale: >-
+              {%- set ns = namespace(names=[]) -%}
+              {%- for a in s3_agents -%}
+              {%- set seen = (a.last_seen_at | default('1970-01-01T00:00:00', true) | regex_replace('([.][0-9]+)?([+-][0-9][0-9]:?[0-9][0-9]|Z)?$', '')
+                              | to_datetime('%Y-%m-%dT%H:%M:%S')) -%}
+              {%- if (now(utc=true) - seen).total_seconds() > 93600 -%}{%- set ns.names = ns.names + [a.name] -%}{%- endif -%}
+              {%- endfor -%}
+              {{ ns.names }}
+            s3_drift: "{{ s2_job.artifacts.drift_attributed | default(0) | int }}"
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'A3-2 reconciliation',
+                                'passed': s3_nightly_job.status | default('') == 'successful' and (s3_nightly_age_h | float) <= 26
+                                          and s3_stale | length == 0 and s2_job.status == 'successful' and (s3_drift | int) >= 1
+                                          and s2_job.artifacts.chain_status | default('') == 'intact',
+                                'detail': 'last scheduled nightly assessment job ' ~ s3_nightly_job.id | default('none') ~ ' '
+                                          ~ s3_nightly_job.status | default('missing') ~ ', ' ~ s3_nightly_age_h ~ ' h ago; '
+                                          ~ s3_agents | length ~ ' active agents, not seen within 26 h: ' ~ (s3_stale | join(', ') or 'none')
+                                          ~ '; drift attributed ' ~ s3_drift ~ ', unattributed '
+                                          ~ s2_job.artifacts.drift_unattributed | default('?') ~ ' (Reconcile and Sweep job ' ~ s2_job.id
+                                          ~ ', chain ' ~ s2_job.artifacts.chain_status | default('?') ~ '); missing-agent confirmation: '
+                                          ~ 'SQL tests (no demo agent is deleted)'}] }}
+
+        # ---- F-19 Audit tamper (never on the live audit log) ----------------------------------------------------
+        - name: F-19 verify the whole live audit chain (Back Up Governance Database)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Back Up Governance Database
+
+        - name: F-19 result
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'F-19 audit tamper detection',
+                                'passed': s2_job.status == 'successful' and s2_job.artifacts.audit_chain | default('') == 'intact',
+                                'detail': 'live chain verified from the first event: ' ~ s2_job.artifacts.audit_chain | default('?') ~ ' ('
+                                          ~ s2_job.artifacts.audit_events | default('?') ~ ' events, backup job ' ~ s2_job.id
+                                          ~ '); detection of an altered row is proven by the SQL tests and the local backup test, '
+                                          ~ 'never on the live audit log'}] }}
+
+        # ---- A3-4 Reporting --------------------------------------------------------------------------------------
+        - name: A3-4 generate the Control Evidence Pack
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Generate Compliance Report
+            s2_vars: {aigov_report_types: [control_evidence]}
+
+        - name: A3-4 result
+          vars:
+            s3_controls: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/compliance/controls.yml') | from_yaml }}"
+            s3_control_count: "{{ s3_controls.controls | length }}"
+            s3_counts: "{{ s2_job.artifacts.controls | default({}) }}"
+            s3_pack: "{{ s2_job.artifacts.packs | default([]) | selectattr('type', 'equalto', 'control_evidence') | first | default({}) }}"
+            s3_disclaimer: "{{ 'catalog.disclaimer' in lookup('ansible.builtin.file', aigov_repo_root ~ '/compliance/templates/control_evidence_pack.md.j2') }}"
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'A3-4 reporting',
+                                'passed': s2_job.status == 'successful' and s3_pack.verified_in_storage | default(false) | bool
+                                          and (s3_counts.values() | map('int') | sum) == (s3_control_count | int) and s3_disclaimer | bool,
+                                'detail': 'Control Evidence Pack ' ~ s3_pack.name | default('missing') ~ ': '
+                                          ~ (s3_counts.values() | map('int') | sum) ~ ' of ' ~ s3_control_count ~ ' controls with a result '
+                                          ~ s3_counts | to_json ~ ', verified from the evidence bucket: ' ~ s3_pack.verified_in_storage | default(false)
+                                          ~ ', disclaimer in the template: ' ~ s3_disclaimer ~ ' (job ' ~ s2_job.id ~ ')'}] }}
+
+        # ---- A3-5 Usage and cost -----------------------------------------------------------------------------------
+        - name: A3-5 collect usage and cost (today included, the traffic of the setup)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Collect Usage and Cost
+            s2_vars: {aigov_usage_include_today: true}
+
+        - name: A3-5 result
+          vars:
+            # the cost panels say they are estimates (Executive Overview, Agent Detail)
+            s3_labels: >-
+              {{ lookup('ansible.builtin.file', aigov_repo_root ~ '/dashboards/json/executive-overview.json') ~
+                 lookup('ansible.builtin.file', aigov_repo_root ~ '/dashboards/json/agent-detail.json') }}
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'A3-5 usage and cost',
+                                'passed': s2_job.status == 'successful' and (s2_job.artifacts.rows_recorded | default(0) | int) > 0
+                                          and (s2_job.artifacts.agents_with_usage | default(0) | int) > 0
+                                          and s2_job.artifacts.estimate_status | default('') in ['priced', 'partial', 'prices_not_set']
+                                          and ('estimated cost' in s3_labels | lower),
+                                'detail': (s2_job.artifacts.rows_recorded | default(0)) ~ ' usage rows for ' ~ (s2_job.artifacts.agents_with_usage | default(0))
+                                          ~ ' agents, ' ~ (s2_job.artifacts.invocations | default(0)) ~ ' invocations, estimate '
+                                          ~ s2_job.artifacts.estimate_status | default('?') ~ ' ' ~ s2_job.artifacts.estimated_cost | default('')
+                                          ~ ' ' ~ s2_job.artifacts.currency | default('') ~ ' (job ' ~ s2_job.id ~ ')'}] }}
+
+        # ---- A3-3 Dashboards (after the trials, so MTTD includes them) --------------------------------------------
+        - name: A3-3 live dashboard check (Deploy Platform Services)
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Deploy Platform Services
+
+        - name: A3-3 result
+          vars:
+            s3_head: "{{ s2_job.artifacts.headline | default({}) }}"
+            s3_empty: "{{ s2_job.artifacts.empty_panels | default(['no result']) }}"
+            s3_unexpected: "{{ s3_empty | reject('in', aigov_s3_allowed_empty_panels) | list }}"
+          ansible.builtin.set_fact:
+            s3_results: >-
+              {{ s3_results + [{'criterion': 'A3-3 dashboards',
+                                'passed': s2_job.status == 'successful' and (s2_job.artifacts.panel_queries_failed | default(1) | int) == 0
+                                          and s3_unexpected | length == 0
+                                          and (s3_head['Mean time to detect'] | default('no data') | string) is match('^[0-9.]+$')
+                                          and (s3_head['Mean time to remediate'] | default('no data') | string) is match('^[0-9.]+$'),
+                                'detail': (s2_job.artifacts.dashboards_loaded | default('?')) ~ ' dashboards, '
+                                          ~ (s2_job.artifacts.panel_queries | default('?'))
+                                          ~ ' panel queries, ' ~ (s2_job.artifacts.panel_queries_failed | default('?')) ~ ' failed; empty: '
+                                          ~ (s3_empty | join('; ') or 'none') ~ '; MTTD ' ~ s3_head['Mean time to detect'] | default('no data')
+                                          ~ ' min, MTTR ' ~ s3_head['Mean time to remediate'] | default('no data') ~ ' min (job ' ~ s2_job.id ~ ')'}] }}
+
+      always:
+        # ---- Teardown --------------------------------------------------------------------------------------------
+        - name: Leave the test agent at its baseline (bootstrap user)
+          mlowcher61.ai_governance.iam_role_managed_policies:
+            region: "{{ aigov_aws_region }}"
+            role_name: "{{ aigov_s3_role }}"
+            managed_policies: "{{ s3_baseline_policies }}"
+            purge_policies: true
+          when: s3_baseline_policies is defined
+          failed_when: false
+
+        - name: Leave the change-event activation running
+          ansible.builtin.include_tasks: tasks/s3_activation.yml
+          vars:
+            s3_activation_action: enable
+          when: aigov_aap_url is defined
+
+        - name: Publish the final profile
+          when: aigov_s3_final_profile | length > 0 and aigov_aap_url is defined
+          ansible.builtin.include_tasks: tasks/s2_aap_job.yml
+          vars:
+            s2_jt: AI Governance - Publish Governance Policies
+            s2_vars: {aigov_policy_profile: "{{ aigov_s3_final_profile }}"}
+
+    - name: Show the results
+      ansible.builtin.debug:
+        msg:
+          trials: "{{ s3_trials }}"
+          results: "{{ s3_results }}"
+
+    - name: Publish the results
+      ansible.builtin.set_stats:
+        data:
+          stage3_results: "{{ s3_results }}"
+          stage3_trials: "{{ s3_trials }}"
+        per_host: false
+
+    - name: Check every criterion passed
+      ansible.builtin.assert:
+        that:
+          - s3_results | length == 7
+          - s3_results | rejectattr('passed') | list | length == 0
+        fail_msg: "Failed: {{ s3_results | rejectattr('passed') | map(attribute='criterion') | list }} ({{ s3_results | length }} of 7 ran)"
+        success_msg: "Stage 3 acceptance: all {{ s3_results | length }} criteria passed."
+        quiet: true

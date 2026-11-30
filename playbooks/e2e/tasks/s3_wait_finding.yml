@@ -1,0 +1,23 @@
+---
+# Wait until the agent's AIGOV-IAM-001 violation is open (s3_want: open) or gone (s3_want: closed), polling the
+# Inventory API every 10 s for up to aigov_s3_wait_seconds. Sets s3_seen (bool), s3_latency (seconds since
+# s3_change_at, an upper bound within the 10 s poll), s3_finding (the open finding row, when open).
+- name: "Wait for the IAM-001 finding to be {{ s3_want }}"
+  ansible.builtin.uri:
+    url: >-
+      {{ aigov_api_url | regex_replace('/+$', '') }}/findings_open?select=finding_id,policy_id,first_detected_at,status&agent_id=eq.{{
+      s3_agent_id }}&policy_id=eq.AIGOV-IAM-001&finding_type=eq.violation
+    headers:
+      Authorization: "Bearer {{ aigov_api_token }}"
+  register: s3_poll
+  until: (s3_poll.json | default([]) | length > 0) == (s3_want == 'open')
+  retries: "{{ (aigov_s3_wait_seconds | int / 10) | int }}"
+  delay: 10
+  failed_when: false
+  no_log: true
+
+- name: "Keep the result - {{ s3_want }}"
+  ansible.builtin.set_fact:
+    s3_seen: "{{ (s3_poll.json | default([]) | length > 0) == (s3_want == 'open') }}"
+    s3_latency: "{{ ((now().timestamp() | float) - (s3_change_at | float)) | round(0) | int }}"
+    s3_finding: "{{ (s3_poll.json | default([]) | first) | default({}) }}"

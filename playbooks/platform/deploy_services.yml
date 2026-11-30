@@ -349,6 +349,17 @@
     - name: Check the dashboards in the live Grafana
       ansible.builtin.include_tasks: tasks/check_dashboards.yml
 
+    # Read by the Stage 3 end-to-end test (acceptance A3-3)
+    - name: Publish the dashboard check results
+      ansible.builtin.set_stats:
+        data:
+          dashboards_loaded: "{{ aigov_dashboards | length }}"
+          panel_queries: "{{ aigov_panel_queries.results | length }}"
+          panel_queries_failed: "{{ aigov_panel_queries.results | rejectattr('status', 'equalto', 200) | list | length }}"
+          empty_panels: "{{ aigov_empty_panels }}"
+          headline: "{{ aigov_headline }}"
+        per_host: false
+
     - name: Check OPA and PostgREST from this job
       when: aigov_platform_check_from_job | bool
       ansible.builtin.uri:

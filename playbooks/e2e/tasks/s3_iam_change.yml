@@ -1,0 +1,16 @@
+---
+# Grant or revoke AdministratorAccess on the compliant demo agent's role AS THE BOOTSTRAP USER (a "developer" change:
+# changes by the governance roles are suppressed as remediation loops). s3_change: grant | revoke.
+# Sets s3_change_at (epoch seconds, just before the IAM call).
+- name: "Note the time of the change - {{ s3_change }}"
+  ansible.builtin.set_fact:
+    s3_change_at: "{{ now().timestamp() }}"
+
+- name: "Change AdministratorAccess on the role as the bootstrap user - {{ s3_change }}"
+  mlowcher61.ai_governance.iam_role_managed_policies:
+    region: "{{ aigov_aws_region }}"
+    role_name: "{{ aigov_s3_role }}"
+    managed_policies: >-
+      {{ (s3_baseline_policies + [aigov_s3_admin_arn]) if s3_change == 'grant' else s3_baseline_policies }}
+    purge_policies: "{{ s3_change == 'revoke' }}"
+  register: s3_iam

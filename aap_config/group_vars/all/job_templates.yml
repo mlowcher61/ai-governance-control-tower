@@ -337,6 +337,22 @@ aigov_e2e_templates:
       aigov_s2_final_cooldown_minutes: 60
     <<: *aigov_jt_defaults
 
+  - name: AI Governance - Stage 3 End-to-End Test
+    description: "T3.12 - acceptance A3-1 to A3-6 live: detection latency trials, F-20 pipeline outage, drift, reports, usage, dashboards; resets the demo"
+    playbook: playbooks/e2e/stage3_e2e.yml
+    credentials:
+      - "{{ aigov_aap_credential }}"
+      - "{{ aigov_aws_bootstrap_credential }}"
+      - AI Governance - Inventory API (evaluator)
+    ask_variables_on_launch: true
+    timeout: 14400
+    extra_vars:
+      aigov_aws_region: "{{ aigov_aws_region }}"
+      aigov_s3_trials: 10
+      aigov_s3_latency_limit_seconds: 300
+      aigov_s3_final_profile: demo
+    <<: *aigov_jt_defaults
+
 # T2.03+: closed-loop remediation (Stage 2)
 aigov_remediation_templates:
   - name: AI Governance - Get Finding Context

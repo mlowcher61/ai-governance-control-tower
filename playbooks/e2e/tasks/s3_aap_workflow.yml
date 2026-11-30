@@ -1,0 +1,46 @@
+---
+# Launch the AAP workflow job template s3_wf (name), wait, and set s3_wf_job {id, status}.
+- name: "Find the workflow - {{ s3_wf }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_aap_url }}/api/controller/v2/workflow_job_templates/?name={{ s3_wf | urlencode }}"
+    headers: "{{ aigov_aap_auth_headers }}"
+    url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+    url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+    force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+    validate_certs: "{{ aigov_aap_verify }}"
+  register: s3_wf_found
+  no_log: true
+
+- name: "Launch - {{ s3_wf }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_aap_url }}/api/controller/v2/workflow_job_templates/{{ s3_wf_found.json.results[0].id }}/launch/"
+    method: POST
+    body_format: json
+    body: {}
+    headers: "{{ aigov_aap_auth_headers }}"
+    url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+    url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+    force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+    validate_certs: "{{ aigov_aap_verify }}"
+    status_code: [200, 201]
+  register: s3_wf_launch
+  changed_when: true
+  no_log: true
+
+- name: "Wait - {{ s3_wf }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_aap_url }}/api/controller/v2/workflow_jobs/{{ s3_wf_launch.json.id }}/"
+    headers: "{{ aigov_aap_auth_headers }}"
+    url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+    url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+    force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+    validate_certs: "{{ aigov_aap_verify }}"
+  register: s3_wf_state
+  until: s3_wf_state.json.status in ['successful', 'failed', 'error', 'canceled']
+  retries: 90
+  delay: 10
+  no_log: true
+
+- name: "Keep the workflow result - {{ s3_wf }}"
+  ansible.builtin.set_fact:
+    s3_wf_job: {id: "{{ s3_wf_launch.json.id }}", status: "{{ s3_wf_state.json.status }}"}

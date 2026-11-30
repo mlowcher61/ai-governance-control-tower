@@ -1,0 +1,52 @@
+---
+# Disable or enable the Event-Driven Ansible rulebook activation (s3_activation_action: disable | enable) and wait until it
+# is stopped or running.
+- name: "Find the rulebook activation - {{ aigov_s3_activation }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_aap_url }}/api/eda/v1/activations/?name={{ aigov_s3_activation | urlencode }}"
+    headers: "{{ aigov_aap_auth_headers }}"
+    url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+    url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+    force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+    validate_certs: "{{ aigov_aap_verify }}"
+  register: s3_act_found
+  no_log: true
+
+- name: "Check the activation exists"
+  ansible.builtin.assert:
+    that: s3_act_found.json.results | length == 1
+    fail_msg: "Rulebook activation {{ aigov_s3_activation }} not found (aigov_eda_enabled in customer.yml)."
+    quiet: true
+
+- name: "Switch the activation - {{ s3_activation_action }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_aap_url }}/api/eda/v1/activations/{{ s3_act_found.json.results[0].id }}/{{ s3_activation_action }}/"
+    method: POST
+    headers: "{{ aigov_aap_auth_headers }}"
+    url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+    url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+    force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+    validate_certs: "{{ aigov_aap_verify }}"
+    status_code: [200, 202, 204, 409]
+  changed_when: true
+  no_log: true
+
+- name: "Wait until the activation is {{ 'running' if s3_activation_action == 'enable' else 'stopped' }}"
+  ansible.builtin.uri:
+    url: "{{ aigov_aap_url }}/api/eda/v1/activations/{{ s3_act_found.json.results[0].id }}/"
+    headers: "{{ aigov_aap_auth_headers }}"
+    url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+    url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+    force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+    validate_certs: "{{ aigov_aap_verify }}"
+  register: s3_act
+  until: >-
+    (s3_activation_action == 'enable' and s3_act.json.status == 'running')
+    or (s3_activation_action == 'disable' and not s3_act.json.is_enabled and s3_act.json.status not in ['running', 'starting', 'pending'])
+  retries: 30
+  delay: 10
+  no_log: true
+
+- name: "Report the activation state"
+  ansible.builtin.debug:
+    msg: "{{ aigov_s3_activation }}: enabled {{ s3_act.json.is_enabled }}, status {{ s3_act.json.status }}"

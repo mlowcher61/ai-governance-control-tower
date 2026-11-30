@@ -1,0 +1,43 @@
+---
+# One change-detection trial (acceptance A3-1): grant -> the IAM-001 finding opens (event pipeline, WF-03); revoke -> it
+# closes. Appends {trial, detect_seconds, close_seconds, finding_id} to s3_trials.
+- name: "Grant AdministratorAccess - trial {{ s3_trial }}"
+  ansible.builtin.include_tasks: s3_iam_change.yml
+  vars:
+    s3_change: grant
+
+- name: "Wait for the finding - trial {{ s3_trial }}"
+  ansible.builtin.include_tasks: s3_wait_finding.yml
+  vars:
+    s3_want: open
+
+- name: "Keep the detection - trial {{ s3_trial }}"
+  ansible.builtin.set_fact:
+    s3_detect: "{{ s3_latency if s3_seen | bool else -1 }}"
+    s3_detect_finding: "{{ s3_finding.finding_id | default('') }}"
+
+- name: "Revoke AdministratorAccess - trial {{ s3_trial }}"
+  ansible.builtin.include_tasks: s3_iam_change.yml
+  vars:
+    s3_change: revoke
+
+- name: "Wait for the finding to close - trial {{ s3_trial }}"
+  ansible.builtin.include_tasks: s3_wait_finding.yml
+  vars:
+    s3_want: closed
+
+- name: "Record - trial {{ s3_trial }}"
+  ansible.builtin.set_fact:
+    s3_trials: >-
+      {{ s3_trials + [{'trial': s3_trial | int, 'detect_seconds': s3_detect | int, 'close_seconds': (s3_latency if s3_seen | bool else -1) | int,
+                       'finding_id': s3_detect_finding}] }}
+
+- name: "Show - trial {{ s3_trial }}"
+  ansible.builtin.debug:
+    msg: "{{ s3_trials | last }}"
+
+- name: "Stop when the finding did not close (the next trial would measure nothing) - trial {{ s3_trial }}"
+  ansible.builtin.assert:
+    that: s3_seen | bool
+    fail_msg: "The IAM-001 finding of {{ aigov_s3_agent }} did not close within {{ aigov_s3_wait_seconds }} s after the revoke."
+    quiet: true
