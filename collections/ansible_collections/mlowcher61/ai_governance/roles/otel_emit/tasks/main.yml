@@ -1,0 +1,26 @@
+---
+# Send traces to the OpenTelemetry Collector: POST <aigov_otel_endpoint>/v1/traces with aigov_otel_payload (OTLP/HTTP
+# JSON, for example from the filter mlowcher61.ai_governance.otlp_traces). Nothing is sent for an empty payload.
+# Sets aigov_otel_result {sent, status, partial_success}.
+- name: Send the traces to the Collector
+  when: aigov_otel_payload.resourceSpans | default([]) | length > 0
+  ansible.builtin.uri:
+    url: "{{ aigov_otel_endpoint | regex_replace('/+$', '') }}/v1/traces"
+    method: POST
+    body_format: json
+    body: "{{ aigov_otel_payload }}"
+    headers:
+      Content-Type: application/json
+    timeout: "{{ aigov_otel_timeout }}"
+    status_code: [200, 202]
+  register: aigov_otel_response
+  retries: 3
+  delay: 5
+  until: aigov_otel_response.status in [200, 202]
+
+- name: Report what was sent
+  ansible.builtin.set_fact:
+    aigov_otel_result: >-
+      {{ {'sent': aigov_otel_payload.resourceSpans | default([]) | length > 0,
+          'status': aigov_otel_response.status | default(0),
+          'partial_success': (aigov_otel_response.json | default({}, true)).partialSuccess | default({}, true)} }}

@@ -1128,6 +1128,40 @@
           }
         }
       }
+    },
+    "trace_export": {
+      "title": "AI Governance - Export Governance Traces",
+      "type": "object",
+      "required": [
+        "runs_exported",
+        "spans",
+        "aap_jobs",
+        "collector_status",
+        "trace_ids"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "runs_exported": {
+          "$ref": "#/$defs/count"
+        },
+        "spans": {
+          "$ref": "#/$defs/count"
+        },
+        "aap_jobs": {
+          "$ref": "#/$defs/count"
+        },
+        "collector_status": {
+          "type": "integer",
+          "description": "HTTP status of the Collector (0 when nothing was sent)"
+        },
+        "trace_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          }
+        }
+      }
     }
   }
 }

@@ -26,10 +26,17 @@
       postgrest: docker.io/postgrest/postgrest:v16.6
       opa: docker.io/openpolicyagent/opa:1.22.4-static
       grafana: docker.io/grafana/grafana:13.3.1
+      # Red Hat build of OpenTelemetry (T3.09)
+      otel_collector: registry.redhat.io/rhosdt/opentelemetry-collector-rhel9:v0.158.7-1
+      tempo: registry.redhat.io/rhosdt/tempo-rhel9:rhosdt-3.11.4
     aigov_db_name: aigov
     aigov_db_owner: aigov_owner
     aigov_db_storage: 5Gi
     aigov_opa_replicas: 2
+    # OpenTelemetry Collector and Tempo for governance traces (T3.09)
+    aigov_telemetry_enabled: true
+    aigov_tempo_storage: 5Gi
+    aigov_tempo_retention: 720h
     # Also call OPA and PostgREST directly from this job (proves AAP job pods can reach them)
     aigov_platform_check_from_job: true
     aigov_platform_labels:
@@ -144,7 +151,10 @@
         aigov_run_suffix: "{{ tower_job_id | default(awx_job_id) | default(now(utc=true, fmt='%Y%m%d%H%M%S'), true) }}"
         aigov_grafana_config_hash: >-
           {{ (lookup('ansible.builtin.file', aigov_tpl ~ '/grafana.yml.j2')
-              ~ (aigov_dashboard_texts | join('')))
+              ~ (aigov_dashboard_texts | join('')) ~ (aigov_telemetry_enabled | string))
+             | hash('sha256') | truncate(12, True, '', 0) }}
+        aigov_telemetry_config_hash: >-
+          {{ (lookup('ansible.builtin.file', aigov_tpl ~ '/telemetry.yml.j2') ~ aigov_tempo_retention)
              | hash('sha256') | truncate(12, True, '', 0) }}
       no_log: true
 
@@ -245,6 +255,12 @@
             labels: "{{ aigov_platform_labels }}"
           data: "{{ dict(aigov_dashboard_files | map('basename') | zip(aigov_dashboard_texts)) }}"
 
+    - name: Deploy the OpenTelemetry Collector and Tempo (Red Hat build of OpenTelemetry)
+      when: aigov_telemetry_enabled | bool
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.template', aigov_tpl ~ '/telemetry.yml.j2') | ansible.builtin.from_yaml_all | list }}"
+
     - name: Deploy Grafana
       kubernetes.core.k8s:
         state: present
@@ -262,7 +278,7 @@
               type: Available
               status: "True"
             wait_timeout: 300
-          loop: [opa, governance-api, grafana]
+          loop: "{{ ['opa', 'governance-api', 'grafana'] + (['governance-otel-collector', 'governance-tempo'] if aigov_telemetry_enabled | bool else []) }}"
       rescue:
         - name: Read the platform pods
           kubernetes.core.k8s_info:
@@ -339,6 +355,19 @@
         - "http://governance-api.{{ aigov_platform_namespace }}.svc:3000/rpc/health"
       register: aigov_service_checks
       until: aigov_service_checks.status == 200
+      retries: 12
+      delay: 5
+
+    - name: Check the OpenTelemetry Collector accepts traces from this job (an empty OTLP request)
+      when: aigov_telemetry_enabled | bool and aigov_platform_check_from_job | bool
+      ansible.builtin.uri:
+        url: "http://governance-otel-collector.{{ aigov_platform_namespace }}.svc:4318/v1/traces"
+        method: POST
+        body_format: json
+        body: {resourceSpans: []}
+        status_code: [200, 202]
+      register: aigov_collector_check
+      until: aigov_collector_check.status in [200, 202]
       retries: 12
       delay: 5
 

@@ -1,0 +1,114 @@
+---
+# AI Governance - Export Governance Traces (task T3.09; docs/plan/05 section 5; runs every 15 minutes by schedule)
+#
+# Turns every governance run that is done (finished, or with no audit event for aigov_trace_quiet_minutes) into one
+# OpenTelemetry trace and sends it to the Collector, which stores it in Tempo; Grafana shows it in the Audit Explorer.
+#   trace ID   = the governance run ID (without dashes), so a run's trace is found from the run
+#   root span  = the run (start to the end of its last job or audit event)
+#   job spans  = each AAP job the run's audit trail references, with the job's real start, end and status from the AAP
+#                API (failed jobs included); the audit events are span events
+# Each run is exported once (api.mark_runs_traced). Past runs are exported in batches of aigov_trace_batch.
+#
+# Credentials: "AI Governance - Inventory API (remediator)" and the AAP credential (aigov_aap_credential, to read jobs).
+# Artifacts: schemas/artifacts.v1.json#/$defs/trace_export.
+- name: AI Governance - export governance traces
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_platform_namespace: ai-governance
+    aigov_otel_endpoint: "http://governance-otel-collector.{{ aigov_platform_namespace }}.svc:4318"
+    aigov_trace_batch: 50
+    aigov_trace_quiet_minutes: 30
+  tasks:
+    - name: Check the Inventory API credential (remediator)
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+
+    - name: Resolve the AAP API connection (to read the jobs of each run)
+      ansible.builtin.include_tasks: ../e2e/tasks/aap_connection.yml
+
+    - name: Read the runs to export
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+        tasks_from: rpc
+      vars:
+        aigov_api_rpc: runs_to_trace
+        aigov_api_body:
+          max_runs: "{{ aigov_trace_batch | int }}"
+          quiet_minutes: "{{ aigov_trace_quiet_minutes | int }}"
+
+    - name: Keep the runs and their AAP jobs
+      ansible.builtin.set_fact:
+        aigov_trace_runs: "{{ aigov_api_response }}"
+        aigov_trace_job_ids: "{{ aigov_api_response | map(attribute='aap_job_ids') | flatten | unique | list }}"
+
+    - name: Read the AAP jobs (start, end, status, template), 50 at a time
+      ansible.builtin.uri:
+        url: "{{ aigov_aap_url }}/api/controller/v2/jobs/?id__in={{ item | join(',') }}&page_size=50"
+        headers: "{{ aigov_aap_auth_headers }}"
+        url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+        url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+        force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+        validate_certs: "{{ aigov_aap_verify }}"
+        return_content: true
+      loop: "{{ aigov_trace_job_ids | batch(50) | list }}"
+      loop_control:
+        label: "{{ item | length }} job(s)"
+      register: aigov_trace_jobs_raw
+      no_log: true  # the AAP credential may use basic authentication
+
+    - name: Build the traces (one per run)
+      ansible.builtin.set_fact:
+        aigov_traces: >-
+          {{ aigov_trace_runs | mlowcher61.ai_governance.otlp_traces(
+               dict(aigov_trace_jobs_raw.results | default([]) | map(attribute='json') | map(attribute='results') | flatten
+                    | map(attribute='id') | map('string')
+                    | zip(aigov_trace_jobs_raw.results | default([]) | map(attribute='json') | map(attribute='results') | flatten))) }}
+
+    - name: Send the traces to the Collector
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.otel_emit
+      vars:
+        aigov_otel_payload: "{{ aigov_traces.payload }}"
+
+    - name: Record the exported runs
+      when: aigov_traces.runs | length > 0
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+        tasks_from: rpc
+      vars:
+        aigov_api_rpc: mark_runs_traced
+        aigov_api_body:
+          runs: "{{ aigov_traces.runs }}"
+
+    - name: Build the artifacts
+      ansible.builtin.set_fact:
+        aigov_out: >-
+          {{ {'runs_exported': aigov_traces.runs | length,
+              'spans': aigov_traces.runs | map(attribute='spans') | sum,
+              'aap_jobs': aigov_trace_job_ids | length,
+              'collector_status': aigov_otel_result.status | int,
+              'trace_ids': aigov_traces.runs | map(attribute='trace_id') | list} }}
+
+    - name: Check the artifacts against their contract
+      ansible.builtin.assert:
+        that: >-
+          aigov_out | ansible.utils.validate(
+            lookup('ansible.builtin.file', aigov_repo_root ~ '/schemas/bundled/artifacts.v1.json') | from_json
+            | combine({'$ref': '#/$defs/trace_export'}), engine='ansible.utils.jsonschema', draft='2020-12') | length == 0
+        fail_msg: "The result does not match schemas/artifacts.v1.json#/$defs/trace_export: {{ aigov_out }}"
+        quiet: true
+
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: >-
+          {{ aigov_out.runs_exported }} run(s) exported as traces ({{ aigov_out.spans }} spans,
+          {{ aigov_out.aap_jobs }} AAP jobs); Collector HTTP {{ aigov_out.collector_status }}.
+          {{ ('Partial success: ' ~ aigov_otel_result.partial_success) if aigov_otel_result.partial_success else '' }}
+
+    - name: Publish the result
+      ansible.builtin.set_stats:
+        data: "{{ aigov_out }}"
+        per_host: false

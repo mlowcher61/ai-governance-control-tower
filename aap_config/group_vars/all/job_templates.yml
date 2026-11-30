@@ -476,6 +476,7 @@ aigov_platform_templates:
     extra_vars:
       aigov_platform_namespace: "{{ aigov_platform_namespace }}"
       aigov_platform_trusted_namespaces: "{{ aigov_platform_trusted_namespaces }}"
+      aigov_telemetry_enabled: "{{ aigov_telemetry_enabled | default(true) }}"
       # Dashboard links: AAP jobs, automation orchestrator executions, policy commits
       aigov_dashboard_aap_url: >-
         {{ (aigov_aap_hostname if '://' in aigov_aap_hostname else 'https://' ~ aigov_aap_hostname) | regex_replace('/+$', '') }}
@@ -518,6 +519,19 @@ aigov_api_templates:
       aigov_platform_namespace: "{{ aigov_platform_namespace }}"
       aigov_organization: "{{ aigov_organization }}"
       aigov_api_token_ttl_days: "{{ aigov_api_token_ttl_days | default(90) }}"
+    <<: *aigov_jt_defaults
+
+  - name: AI Governance - Export Governance Traces
+    description: "T3.09 - every 15 min: each finished governance run as one OpenTelemetry trace (AAP jobs as spans) to the Collector and Tempo"
+    playbook: playbooks/telemetry/export_traces.yml
+    credentials:
+      - AI Governance - Inventory API (remediator)
+      - "{{ aigov_aap_credential }}"
+    ask_variables_on_launch: true
+    extra_vars:
+      aigov_platform_namespace: "{{ aigov_platform_namespace }}"
+      aigov_trace_batch: 50
+      aigov_trace_quiet_minutes: 30
     <<: *aigov_jt_defaults
 
 # T0.08: automation orchestrator config as code and the workflow loader.

@@ -1,5 +1,5 @@
 ---
-# Schedules (tasks T3.04, T3.07 and T3.08; docs/plan/05 section 2.6). Reconciliation is the source of completeness: events can be missed.
+# Schedules (tasks T3.04, T3.07, T3.08 and T3.09; docs/plan/05 section 2.6). Reconciliation is the source of completeness: events can be missed.
 # Set aigov_schedules_enabled: false in customer.yml for a lab that should stay quiet. Times are UTC.
 aigov_schedules_enabled: true
 
@@ -36,6 +36,13 @@ aigov_schedules:
     organization: "{{ aigov_organization }}"
     rrule: "DTSTART:20261130T070000Z RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO"
     enabled: "{{ aigov_schedules_enabled | bool }}"
+
+  - name: AI Governance - Export Governance Traces
+    description: Each finished governance run as one OpenTelemetry trace in Tempo (T3.09)
+    unified_job_template: AI Governance - Export Governance Traces
+    organization: "{{ aigov_organization }}"
+    rrule: "DTSTART:20261130T001000Z RRULE:FREQ=MINUTELY;INTERVAL=15"
+    enabled: "{{ (aigov_schedules_enabled | bool) and (aigov_telemetry_enabled | default(true) | bool) }}"
 
 # The templates exist only when the AWS account, the OpenShift credential and automation orchestrator are configured
 controller_schedules: >-

@@ -33,6 +33,8 @@ Tests: unit tests use the botocore Stubber, so they run without AWS
 | `discover_ai_agents` | Discovery orchestration: per scope, assume the discovery role, check the account, start a run, call the platform adapters, validate every record against the contract, record them in batches, close the run, publish artifacts |
 | `discover_aws_agentcore` | Adapter for AgentCore runtimes (platform `aws.bedrock_agentcore_runtime`) |
 | `inventory_api` | Calls the Inventory API (`rpc` and `view` task files) without ever printing the token |
+| `otel_emit` | Sends OpenTelemetry traces (OTLP/HTTP JSON) to the Collector (T3.09) |
+| filter `otlp_traces` | Governance runs to OpenTelemetry traces: trace ID = run ID, one span per AAP job with its real timing and status, audit events as span events (T3.09) |
 | filter `agentcore_discovery_record` | Module outputs to a discovery record (`schemas/discovery-record.v1.json`) |
 | filters `control_results`, `control_status_counts`, `csv_text`, `manifest_files` | Decide each technical control's result (effective, exceptions, not exercised, no evidence) from the evidence of a period and `compliance/controls.yml`; CSV extracts and manifest entries for the compliance report packs (T3.08) |
 | filters `usage_queries`, `usage_api_queries`, `usage_rows` | CloudWatch metrics to one daily query per metric and agent or model (no double counting), and data points to daily usage rows with the estimated cost (usage x unit prices) |

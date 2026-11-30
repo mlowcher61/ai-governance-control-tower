@@ -101,3 +101,7 @@ aigov_demo_traffic_enabled: false
 # typically with 2555 days (7 years). Strengthening later applies to new reports only.
 aigov_evidence_lock_mode: GOVERNANCE
 aigov_evidence_retention_days: 30
+
+# OpenTelemetry (T3.09). Deploy Platform Services runs the Red Hat build of the OpenTelemetry Collector and Tempo, and
+# Export Governance Traces (every 15 minutes) turns each finished governance run into one trace in Grafana.
+aigov_telemetry_enabled: true

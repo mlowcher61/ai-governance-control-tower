@@ -33,6 +33,22 @@
         "definition": "SELECT to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') || ' UTC · ' || replace(run_type, '_', ' ') || ' · ' || status AS __text, governance_run_id::text AS __value FROM reporting.governance_runs_recent ORDER BY started_at DESC LIMIT 300"
       },
       {
+        "name": "trace_id",
+        "label": "Trace ID",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "aigov-postgres"
+        },
+        "refresh": 2,
+        "hide": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "query": "SELECT replace(CAST('$run' AS text), '-', '') AS __value",
+        "definition": "SELECT replace(CAST('$run' AS text), '-', '') AS __value"
+      },
+      {
         "name": "ao_url",
         "type": "constant",
         "hide": 2,
@@ -1014,6 +1030,35 @@
           "fields": ""
         }
       }
+    },
+    {
+      "id": 11,
+      "type": "traces",
+      "title": "Trace of the selected run",
+      "datasource": {
+        "type": "tempo",
+        "uid": "aigov-tempo"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 14
+      },
+      "description": "OpenTelemetry trace of the governance run (trace ID = run ID): one span per AAP job with its real duration and status, audit events as span events. Exported every 15 minutes once a run is done.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "tempo",
+            "uid": "aigov-tempo"
+          },
+          "queryType": "traceql",
+          "query": "${trace_id}",
+          "limit": 20
+        }
+      ],
+      "options": {}
     }
   ]
 }

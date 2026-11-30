@@ -2,6 +2,7 @@
 
 ## 0.1.0
 
+- New role `otel_emit` and filter `otlp_traces`: governance runs as OpenTelemetry traces.
 - New filters `control_results`, `control_status_counts`, `csv_text`, `manifest_files`: compliance report packs.
 - New module `cloudwatch_metric_data_info`: list CloudWatch metrics and read their data points (read-only), for usage collection.
 - New module `agentcore_runtime_invoke`: invoke an AgentCore runtime (demo traffic only).

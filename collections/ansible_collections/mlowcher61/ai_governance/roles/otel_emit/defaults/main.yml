@@ -1,0 +1,4 @@
+---
+# OTLP/HTTP endpoint of the OpenTelemetry Collector (traces). Deploy Platform Services runs one in the governance namespace.
+aigov_otel_endpoint: "http://governance-otel-collector.ai-governance.svc:4318"
+aigov_otel_timeout: 30

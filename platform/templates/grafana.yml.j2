@@ -22,6 +22,15 @@ data:
           postgresVersion: 1600
         secureJsonData:
           password: $GRAFANA_RO_PASSWORD
+{% if aigov_telemetry_enabled | bool %}
+      - name: AI Governance traces
+        uid: aigov-tempo
+        type: tempo
+        access: proxy
+        url: http://governance-tempo:3200
+        jsonData:
+          nodeGraph: {enabled: true}
+{% endif %}
   dashboards.yaml: |
     apiVersion: 1
     providers:

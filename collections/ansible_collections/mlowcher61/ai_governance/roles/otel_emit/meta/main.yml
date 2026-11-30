@@ -1,0 +1,10 @@
+---
+galaxy_info:
+  author: AI Governance Control Tower contributors
+  description: Send OpenTelemetry traces (OTLP/HTTP JSON) to a Collector
+  license: GPL-3.0-or-later
+  min_ansible_version: "2.16"
+  platforms:
+    - name: GenericLinux
+      versions: [all]
+dependencies: []

@@ -107,8 +107,8 @@
           rawQuery: true
           rawSql: "{{ item.1.targets[0].rawSql | replace('$agent', aigov_agent_id) | replace('$run', aigov_run_id) }}"
     status_code: [200, 400, 500]
-  # item.0 = dashboard, item.1 = panel
-  loop: "{{ aigov_dashboards | subelements('panels') }}"
+  # item.0 = dashboard, item.1 = panel; panels on other data sources (Tempo traces) are checked below
+  loop: "{{ aigov_dashboards | subelements('panels') | selectattr('1.targets.0.rawSql', 'defined') | list }}"
   loop_control:
     label: "{{ item.0.title }} / {{ item.1.title }}"
   register: aigov_panel_queries
@@ -138,6 +138,62 @@
       {%- endfor -%}
       {{ ns.f }}
 
+- name: Check the traces data source (Tempo) is healthy
+  when: aigov_telemetry_enabled | default(true) | bool
+  ansible.builtin.uri:
+    url: "{{ aigov_grafana_api }}/api/datasources/uid/aigov-tempo/health"
+    url_username: "{{ aigov_grafana_user }}"
+    url_password: "{{ aigov_grafana_password }}"
+    force_basic_auth: true
+    validate_certs: false
+  register: aigov_tempo_health
+  until: aigov_tempo_health.status == 200 and aigov_tempo_health.json.status | default('') == 'OK'
+  retries: 24
+  delay: 5
+
+- name: Find the latest exported governance trace
+  when: aigov_telemetry_enabled | default(true) | bool
+  ansible.builtin.uri:
+    url: "{{ aigov_grafana_api }}/api/ds/query"
+    method: POST
+    url_username: "{{ aigov_grafana_user }}"
+    url_password: "{{ aigov_grafana_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    body_format: json
+    body:
+      from: now-30d
+      to: now
+      queries:
+        - refId: A
+          datasource: {type: grafana-postgresql-datasource, uid: aigov-postgres}
+          format: table
+          rawQuery: true
+          rawSql: SELECT trace_id FROM reporting.trace_exports ORDER BY exported_at DESC, started_at DESC LIMIT 1
+  register: aigov_latest_trace
+
+- name: Open that trace through Grafana (one trace per governance run)
+  when:
+    - aigov_telemetry_enabled | default(true) | bool
+    - (aigov_latest_trace.json.results.A.frames[0].data['values'] | default([[]]))[0] | length > 0
+  ansible.builtin.uri:
+    url: "{{ aigov_grafana_api }}/api/datasources/proxy/uid/aigov-tempo/api/traces/{{ aigov_latest_trace.json.results.A.frames[0].data['values'][0][0] }}"
+    url_username: "{{ aigov_grafana_user }}"
+    url_password: "{{ aigov_grafana_password }}"
+    force_basic_auth: true
+    validate_certs: false
+    headers:
+      Accept: application/json
+  register: aigov_trace_check
+
+- name: Count the spans of that trace
+  ansible.builtin.set_fact:
+    aigov_trace_summary: >-
+      {{ ('trace ' ~ aigov_latest_trace.json.results.A.frames[0].data['values'][0][0] ~ ' opened through Grafana ('
+          ~ (aigov_trace_check.json.batches | default([]) | map(attribute='scopeSpans') | flatten | map(attribute='spans') | flatten | length)
+          ~ ' spans)') if aigov_trace_check is not skipped and aigov_trace_check is defined
+         else 'no trace exported yet' }}
+
 - name: Check every panel query succeeded
   ansible.builtin.assert:
     that: aigov_panel_queries.results | rejectattr('status', 'equalto', 200) | list | length == 0
@@ -151,4 +207,5 @@
       through Grafana ({{ aigov_empty_panels | length }} with no data here: {{ aigov_empty_panels | join('; ') or 'none' }}).
       Executive Overview (last 90 days): {{ aigov_headline | dict2items | map(attribute='key') | zip(aigov_headline | dict2items
       | map(attribute='value')) | map('join', ': ') | join('; ') }}.
+      Traces: {{ aigov_trace_summary | default('not checked') }}.
       Open {{ aigov_grafana_api }}/dashboards/f/ (folder "AI Governance").
