@@ -1427,6 +1427,59 @@ would make savings negative whenever approvers are slow. Recorded in 13-open-que
   flattering the demo.
 - **Acceptance met**: the ROI panel shows labelled estimates, with every assumption visible.
 
+## 2026-11-30 - T1.05 Bedrock Agents Classic discovery adapter (P1)
+
+**Built.**
+- **Role `discover_aws_bedrock_agents`**, for platform `aws.bedrock_agents_classic`, now in the default discovery platforms:
+  - **certified `amazon.ai.bedrock_agent_info`** lists the agents and their aliases. It returns each agent's
+    instruction and prompt templates, so the task is `no_log` and `ansible.utils.remove_keys` strips those fields
+    before anything else uses the data. AAP stores task results in its job events;
+  - **certified `amazon.ai.bedrock_agent_action_group_info`** returns each action group (signature, executor, schema);
+  - **`bedrock_agent_details_info`** (T1.04) adds tags, guardrail, KMS key, knowledge bases with their S3 data
+    sources and bucket classification, and collaborators;
+  - the IAM modules read the execution role and simulate the probe actions;
+  - a failed listing is a scope-level error, and a failed action-group read is an evidence gap on that agent.
+- **Filter `bedrock_agent_discovery_record`**:
+  - the foundation model, including inference-profile ARNs;
+  - action groups as tools (parent signature, Lambda or return-control executor, schema hash) plus collaborators;
+  - knowledge bases and S3 data sources;
+  - the guardrail in `attributes.guardrail`, where policy GRD-001 reads it;
+  - aliases with their invocation state, which T2.06 needs;
+  - the least complete evidence status per domain.
+- **Fixture agent `claims_triage_classic`**: discovery record, policy input, golden decisions, and a registry entry
+  REG-0004 with an approved owner and a valid risk assessment.
+
+**How it is tested.** The demo account cannot create Classic agents (Q-01), so the adapter is tested from **recorded
+API responses**. These are synthetic, shaped like the API reference:
+- GetAgent and ListAgentAliases, converted as `amazon.ai` converts them;
+- GetAgentActionGroup;
+- the real `bedrock_agent_details_info` code on stubbed Bedrock and S3 calls.
+
+The record:
+- validates against the contract;
+- contains no instruction text;
+- **equals the fixture**.
+
+From the fixture:
+- the database contract test checks the policy input the API builds;
+- the golden OPA decisions are: **noncompliant, risk 55**, with TOOL-001 failing (Code Interpreter without approval),
+  GRD-001 failing (no guardrail in production), DATA-001 failing (confidential knowledge base without a data
+  approval), and the other seven policies passing.
+
+The contract test now expects 12 open findings, of which the AI explanation batch takes the first 10 (its contract
+caps a batch at 10).
+
+**Found.** My first change raised the contract test's findings limit, and the contract rejected the result: the cap
+of 10 is deliberate. Restored.
+
+**Results on mk6hb.**
+- Discover AI Agents with both platforms (job 1212), then with the new default (job 1214): the **certified
+  `amazon.ai` listing ran in the real ansible-core 2.16 EE** (despite its 2.17 declaration) and found no Classic
+  agents. The run succeeded, with the 4 AgentCore agents unchanged.
+- The per-agent paths had nothing to process live; they are covered by the recorded-response test.
+
+**Acceptance met**: Classic fixture agents are normalized correctly from recorded API responses (unit and component).
+
 ---
 
 ## Open items (2026-11-23)
@@ -1436,7 +1489,7 @@ would make savings negative whenever approvers are slow. Recorded in 13-open-que
 | Visual review of the Grafana dashboards | Rendered and reviewed locally in T3.06 (production Grafana image, seeded data). Worth a look on the live data: `https://grafana-ai-governance.apps.cluster-mk6hb.dyn.redhatworkshops.io`, folder *AI Governance* |
 | Regal (Rego linter) | Blocked locally by the permission checker; could run as a CI-only step if wanted |
 | Live demonstration of finding auto-close | Covered by SQL tests; not shown live yet (the reset resolves findings as `demo_reset`). A good Stage 2 demo moment: renew HR's risk assessment and re-run WF-01 |
-| Bedrock Agents Classic live test | Needs an AWS account with Bedrock Agents activity in the past 12 months |
+| Bedrock Agents Classic live test | The listing runs live (no Classic agents in the demo account); the per-agent paths are tested from recorded API responses (T1.05). A full live test needs an AWS account with Classic agents |
 | `claude-work-access` has an extra `project-user` assignment | `project-admin` covers it; can be removed |
 | Demo profile published on mk6hb | Still on. `quick_helper_bot` IAM-001 was remediated and verified, so the demo is off its baseline and Check Inventory fails (job 331) until Reset Demo Environment runs. Republish with `aigov_policy_profile: default` to turn remediation off |
 | Manual approval recording | WF-02 records decisions from the AO approvals API; the manual source of Record Approval Decision remains for tests outside WF-02 (administrators only) |

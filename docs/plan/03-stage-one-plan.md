@@ -125,6 +125,15 @@ Client: boto3 `bedrock-agent`. Supporting clients are `iam`, `sts`, `cloudtrail`
 
 All custom modules use the `amazon.aws` module utilities (`AnsibleAWSModule`, the standard AWS connection options, and retry decorators). That makes them consistent with certified content and lets them accept the same credential injection.
 
+**As built (T1.05):** the role `discover_aws_bedrock_agents` uses `amazon.ai.bedrock_agent_info` (`list_aliases: true`) to list the
+agents and `amazon.ai.bedrock_agent_action_group_info` for each action group (signature, executor, schema hash). Because the certified
+listing returns each agent's instruction and prompt templates, that task is `no_log` and the fields are removed before anything else
+sees them. `bedrock_agent_details_info` adds tags, guardrail, KMS key, knowledge bases with their S3 data sources and bucket
+classification, and collaborators; the IAM modules add the role and the probe simulation; the filter `bedrock_agent_discovery_record`
+builds the record (guardrail in `attributes.guardrail`, aliases with invocation state for T2.06). It is tested from recorded API
+responses against the fixture `claims_triage_classic`. `amazon.ai` 1.0.1 declares `requires_ansible >= 2.17`; it runs in the
+ansible-core 2.16 EE with a warning.
+
 ### 4.3 AgentCore runtime — APIs
 
 Client: boto3 `bedrock-agentcore-control` (✅ [operations](https://docs.aws.amazon.com/bedrock-agentcore-control/latest/APIReference/API_Operations.html)). `GetAgentRuntime` returns `agentRuntimeArn`, `agentRuntimeId`, `agentRuntimeName`, `agentRuntimeVersion`, `roleArn`, `status`, `networkConfiguration`, `authorizerConfiguration`, `protocolConfiguration`, `createdAt`, and `lastUpdatedAt`. **The foundation model is not a control-plane attribute** because it lives in agent code. It is recorded as evidence `not_supported` unless the registry declares it. That case is a useful demonstration of how the solution handles unknown evidence.
