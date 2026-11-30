@@ -55,7 +55,7 @@ Items marked **🔑 DECISION** need your approval before implementation starts. 
 
 The demo agent's role is tagged by the demo CloudFormation stack. The alternative, an IAM path such as `/aigov-agents/`, works similarly, but a role's path cannot be changed after creation, which makes it impractical for existing customer roles.
 
-### 1.2 Decisions made during implementation (2026-11-19 to 2026-11-28)
+### 1.2 Decisions made during implementation (2026-11-19 to 2026-11-30)
 
 Details and evidence are in [../progress-log.md](../progress-log.md).
 
@@ -83,6 +83,11 @@ Details and evidence are in [../progress-log.md](../progress-log.md).
 | ROI inputs for the demo (T3.10) | **Illustrative demo values** in mk6hb's git-ignored customer.yml (95 USD/hour, 120 min manual per fix, 10 min review per approval, 20,000/year subscription share, 6,000/year infrastructure, 1,500 tokens per explanation at 1.00 per million, 8 h/month operating, manual baseline 84 h to detect and 72 h to remediate, 90-day window), labelled as illustrative; `roi/assumptions.yml` ships without figures | User decision (2026-11-30). Every money figure is shown as an estimate with its inputs listed; customers replace the values with their baseline |
 | Human effort in the ROI labor savings (T3.10) | **Review allowance per approval only**; approval waiting time is shown as a measured response time, not counted as work (plan section 9.1 named dwell time) | Waiting is not effort; counting it would make savings negative whenever approvers are slow |
 | Discovery platforms default (T1.05) | **Both AWS agent platforms** (AgentCore runtimes and Bedrock Agents Classic) are discovered by default | Classic is in maintenance mode but still runs in many estates; listing it where unused is one read-only call per region and finds shadow Classic agents |
+| P1 tasks (2026-11-30) | **Do every P1 task** (T3.09, T3.10, T1.05, T2.06) before the Stage 3 end-to-end test (T3.12); T2.11 enforcement stays deferred | User decision ("don't skip the P1 tasks") |
+| Classic remediation modules (T2.06) | **Project modules** `bedrock_agent_action_group_state`, `bedrock_agent_alias_state`, `bedrock_agent_tags` instead of `amazon.ai.bedrock_agent_action_group` | The certified module needs a Lambda ARN and an inline OpenAPI schema, so it cannot update built-in signature groups (Code Interpreter, the computer-use tools), which is the TOOL-001 case; `amazon.ai` has no alias state or tag management |
+| Classic remediation targets (T2.06) | Disable only the **enabled high-risk built-in groups not in the registration's approved tools**; pause **every alias that accepts invocations** except the test alias; offer pause and disable to OPA only when there is a target | The same rule TOOL-001 applies; the test alias routes to DRAFT and cannot be updated |
+| Alias pause and verification (T2.06) | **No change to the verification rule**: a pause leaves DATA-001 or REG-001 failing, so Verify reports `verification_failed`, and the rollback approval decides whether the pause stays | A pause is containment, not a fix; reporting it as verified would hide an open risk (same as quarantine tags) |
+| Testing the Classic actions (T2.06) | Unit tests with botocore Stubber plus a **local run of the real job files against a stand-in endpoint** that checks every request and response against the AWS API model; no approval is recorded | The demo account cannot create Classic agents (Q-01); the stand-in tests the real files on the EE's ansible-core 2.16 |
 
 ## 2. Assumptions
 

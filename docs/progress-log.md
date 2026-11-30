@@ -1482,6 +1482,88 @@ of 10 is deliberate. Restored.
 
 ---
 
+## 2026-11-30 - T2.06 Bedrock Agents Classic remediation actions (P1)
+
+**Built.**
+- **Three project modules** for the Classic catalog actions and their rollback. Certified content has a gap here:
+  `amazon.ai.bedrock_agent_action_group` needs a Lambda ARN and an inline OpenAPI schema, so it cannot update
+  built-in signature groups (Code Interpreter and the Anthropic computer-use tools, exactly what AIGOV-TOOL-001 is
+  about), and `amazon.ai` does not expose an alias's invocation state or agent tags.
+  - `bedrock_agent_action_group_state` sets action groups ENABLED or DISABLED on the DRAFT version and keeps each
+    definition (signature, executor, schema). It reads every group before changing any, prepares the agent once, and
+    waits until it is PREPARED again (verification requires PREPARED). If it fails part-way, it reports what changed.
+  - `bedrock_agent_alias_state` pauses (`REJECT_INVOCATIONS`) or resumes an alias, keeping its name, routing and
+    description. It refuses the test alias `TSTALIASID`.
+  - `bedrock_agent_tags` sets, adds or reads agent tags; `aws:` system tags are never touched (the tag logic is now
+    shared with `agentcore_runtime_tags` in `module_utils/tags.py`).
+- **Plan Remediation** re-collects a Classic agent for its pre-state (tags, action groups, aliases) and works out the
+  **targets** (filter `remediation_classic_targets`):
+  - disable: the enabled high-risk built-in action groups that are not in the registration's `approved_tools`, which
+    is what TOOL-001 fails on;
+  - pause: the aliases that accept invocations (never the test alias).
+
+  Pause and disable are offered to OPA only when there is a target. Each action is dry-run in check mode
+  (`tasks/classic_dry_run.yml`), the targets go into `planned_change`, and the approval summary lists them. When a
+  disabled tool stays reachable through an alias on a numbered version, the summary says so.
+- **Execute Remediation** implements `bedrock_disable_action_group`, `bedrock_pause_agent_alias` and
+  `bedrock_apply_governance_tags` and acts only on the planned targets. It refuses a Classic remediation without
+  targets and records the agent tags in the post-state.
+- **Rollback Remediation** reads the remediated action groups and aliases in check mode (`tasks/classic_read_state.yml`).
+  `remediation_rollback_plan` then restores them: re-enable and prepare, resume, or restore the tags
+  (`tasks/classic_rollback.yml`). If a part could not be read, the rollback becomes manual instead of assuming nothing
+  changed.
+- **One re-collection task** (`discover_ai_agents` `tasks/recollect.yml`) picks the adapter by platform. Plan, Reassess
+  Agent, Verify Remediation and Assess Agents use it, so they no longer refuse Classic agents. For Classic agents, the
+  candidate actions no longer include AgentCore actions.
+
+**How it is tested.** The demo account has no Classic agents (Q-01).
+- **Unit tests** use botocore Stubber, which checks every request and response against the AWS API model. They cover:
+  both directions, several groups, a partial failure, idempotence, check mode and the test alias; plus the target,
+  applicability, candidate-action and rollback filters on the recorded agent `claims_triage_classic`.
+- **A local run of the real job files.** `playbooks/e2e/classic_remediation_local.yml` runs `classic_dry_run`, the
+  three action files, `classic_read_state` and `classic_rollback` on ansible-core 2.16 (the EE's version). It runs
+  against `scripts/fake_bedrock_agent.py`, a stand-in Bedrock Agents endpoint that checks every request and response
+  against the AWS model. For each action:
+  - the dry run changes nothing;
+  - the action changes exactly what was planned (definitions unchanged, agent PREPARED);
+  - a second run changes nothing;
+  - the rollback returns the agent to its exact pre-state.
+
+  That is 34 calls over 9 operations. No approval is recorded anywhere.
+
+**Found.**
+- **A T1.05 bug.** AWS returns an action group's built-in signature as `parentActionSignature` but takes it back as
+  `parentActionGroupSignature`. T1.05's recorded responses used the request name and were not checked against the
+  model. On real data, AIGOV-TOOL-001 would therefore never have seen a high-risk tool on a Classic agent. Fixed in
+  the discovery filter, and the recorded responses are now checked against the model.
+- **CI had been failing since T1.05.** ansible-lint could not resolve `amazon.ai`, which Galaxy does not publish. CI
+  now builds amazon.ai 1.0.1 from its upstream source tag. Two contract tests also learned that the Classic fixture
+  agent is not in the demo registry.
+- **A drift guard that could never fire.** The guard I first gave the modules (`expected_state`) is meaningless:
+  an action group and an alias each have only two states. Removed. The modules are idempotent and act only on the
+  planned IDs.
+- **A 2.16 gotcha in the new test.** On ansible-core 2.16, `assert` rejects a `fail_msg` that renders to a dict, even
+  when the assertion passes.
+
+**What it means for verification.**
+- Disabling the action group fixes TOOL-001, so Verify can confirm it.
+- Pausing an alias is **containment, not a fix**. DATA-001 and REG-001 still fail afterwards, so Verify reports
+  `verification_failed`, as it does for quarantine tags.
+- A person then decides at the rollback approval: decline to keep the alias paused, or approve to resume it.
+
+**Results on mk6hb.**
+- Assess Agents on `payments_dispute_assistant` through the new re-collection task (job 1224): 1 agent evaluated,
+  nothing new, and the Classic step had nothing to collect.
+- Plan Remediation preview on `quick_helper_bot` REG-001 (job 1230): route `approval` with
+  `agentcore_apply_governance_tags`, dry run OK, nothing recorded.
+- The remediation role already allowed the Classic calls, so CloudFormation is unchanged.
+- The Classic paths themselves cannot run live without a Classic agent.
+
+**Acceptance.** The roadmap's "each action plus its rollback works" is met against the model-checked stand-in, not
+against AWS. U-14 (whether a DRAFT change reaches aliases on numbered versions) is still unverified.
+
+---
+
 ## Open items (2026-11-23)
 
 | Item | Notes |
@@ -1489,7 +1571,7 @@ of 10 is deliberate. Restored.
 | Visual review of the Grafana dashboards | Rendered and reviewed locally in T3.06 (production Grafana image, seeded data). Worth a look on the live data: `https://grafana-ai-governance.apps.cluster-mk6hb.dyn.redhatworkshops.io`, folder *AI Governance* |
 | Regal (Rego linter) | Blocked locally by the permission checker; could run as a CI-only step if wanted |
 | Live demonstration of finding auto-close | Covered by SQL tests; not shown live yet (the reset resolves findings as `demo_reset`). A good Stage 2 demo moment: renew HR's risk assessment and re-run WF-01 |
-| Bedrock Agents Classic live test | The listing runs live (no Classic agents in the demo account); the per-agent paths are tested from recorded API responses (T1.05). A full live test needs an AWS account with Classic agents |
+| Bedrock Agents Classic live test | The listing runs live (no Classic agents in the demo account); the per-agent discovery paths are tested from recorded API responses (T1.05), and the remediation actions with model-checked unit tests and the local stand-in run (T2.06). A full live test needs an AWS account with Classic agents; it would also settle U-14 |
 | `claude-work-access` has an extra `project-user` assignment | `project-admin` covers it; can be removed |
 | Demo profile published on mk6hb | Still on. `quick_helper_bot` IAM-001 was remediated and verified, so the demo is off its baseline and Check Inventory fails (job 331) until Reset Demo Environment runs. Republish with `aigov_policy_profile: default` to turn remediation off |
 | Manual approval recording | WF-02 records decisions from the AO approvals API; the manual source of Record Approval Decision remains for tests outside WF-02 (administrators only) |
