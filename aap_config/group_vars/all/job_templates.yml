@@ -179,6 +179,8 @@ aigov_discovery_templates:
       aigov_aws_region: "{{ aigov_aws_region }}"
       aigov_scope_name: ""
       aigov_governance_run_id: ""
+      # Regions and platforms to discover (runbook RB-03); empty = the account above in aigov_aws_region
+      aigov_discovery_scopes: "{{ aigov_discovery_scopes | default([]) }}"
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Load Governance Registry

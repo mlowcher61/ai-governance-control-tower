@@ -1,0 +1,9 @@
+{
+  "_comment": "Production profile (runbook RB-01): Publish Governance Policies with aigov_policy_profile=production. Remediation is enabled in enforce mode for the accounts given at publish time (aigov_remediation_allowed_accounts, default aigov_aws_account_id), and NO action runs automatically: every remediation waits for a human approval in automation orchestrator. Change this file only through a reviewed pull request.",
+  "enabled": true,
+  "mode": "enforce",
+  "allowed_accounts": [],
+  "auto_remediation_actions": [],
+  "max_attempts": 3,
+  "cooldown_minutes": 60
+}

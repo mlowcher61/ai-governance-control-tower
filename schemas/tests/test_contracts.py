@@ -235,11 +235,26 @@ def test_demo_baseline_matches_cloudformation():
 # ---- Remediation profiles (policies/data, policies/overlays) -----------------------------------------------
 
 
-def test_demo_overlay_matches_the_default_remediation_settings():
+OVERLAYS = sorted((ROOT / "policies" / "overlays").glob("*/remediation.json"))
+
+
+def test_the_demo_and_production_profiles_exist():
+    assert {p.parent.name for p in OVERLAYS} >= {"demo", "production"}
+
+
+@pytest.mark.parametrize("path", OVERLAYS, ids=[p.parent.name for p in OVERLAYS])
+def test_overlays_replace_the_default_remediation_settings(path):
     default = load(ROOT / "policies" / "data" / "governance" / "config" / "data.json")["remediation"]
-    overlay = {k: v for k, v in load(ROOT / "policies" / "overlays" / "demo" / "remediation.json").items() if k != "_comment"}
+    overlay = {k: v for k, v in load(path).items() if k != "_comment"}
     catalog = load(ROOT / "policies" / "data" / "governance" / "remediation_catalog" / "data.json")
+    assert path.parent.name.replace("-", "_").replace("_", "").isalnum() and path.parent.name.islower()
     assert set(overlay) == set(default), "the overlay must replace every remediation setting"
     assert default["enabled"] is False and default["mode"] == "detect_only", "the committed default must stay detection-only"
     assert overlay["allowed_accounts"] == [], "the account is filled in at publish time, never committed"
+    assert overlay["mode"] in ("enforce", "dry_run", "detect_only")
     assert all(catalog[a]["auto_eligible"] for a in overlay["auto_remediation_actions"])
+
+
+def test_production_profile_runs_nothing_automatically():
+    production = load(ROOT / "policies" / "overlays" / "production" / "remediation.json")
+    assert production["enabled"] is True and production["auto_remediation_actions"] == []

@@ -28,8 +28,12 @@
     # Negative self-test: add one always-failing test to the candidate (never served). The job must then
     # REFUSE the bundle and leave the live policies unchanged.
     aigov_publish_self_test: false
-    # Policy profile: "default" (committed settings: remediation detect_only) or "demo" (policies/overlays/demo:
-    # remediation enabled for aigov_aws_account_id only).
+    # Policy profile: "default" (committed settings: remediation detect_only), or the name of a reviewed overlay in
+    # policies/overlays/<profile>/remediation.json that replaces the remediation settings in the serving bundle only:
+    # "demo" (tag actions automatic) or "production" (every action needs approval); runbooks RB-01 and RB-02.
+    # Profile options: aigov_remediation_mode (enforce or dry_run), aigov_remediation_allowed_accounts (default: the
+    # account aigov_aws_account_id), aigov_remediation_cooldown_minutes (default: the overlay's value). The older names
+    # aigov_demo_mode, aigov_demo_allowed_accounts and aigov_demo_cooldown_minutes still work.
     aigov_policy_profile: default
     aigov_aws_account_id: ""
     aigov_self_test_rego: |
@@ -78,17 +82,30 @@
         recurse: true
       register: aigov_data_found
 
+    - name: Resolve the profile options
+      ansible.builtin.set_fact:
+        aigov_profile_mode: "{{ aigov_remediation_mode | default(aigov_demo_mode | default('enforce', true), true) }}"
+        aigov_profile_accounts: >-
+          {{ aigov_remediation_allowed_accounts | default(aigov_demo_allowed_accounts | default([aigov_aws_account_id | string], true), true)
+             | map('string') | list }}
+        aigov_profile_cooldown: >-
+          {{ aigov_remediation_cooldown_minutes | default(aigov_demo_cooldown_minutes | default('', true), true) | string }}
+        aigov_profile_file: "{{ aigov_repo_root }}/policies/overlays/{{ aigov_policy_profile }}/remediation.json"
+
     - name: Check the policy profile
       ansible.builtin.assert:
         that:
-          - aigov_policy_profile in ['default', 'demo']
-          - aigov_demo_mode | default('enforce', true) in ['enforce', 'dry_run']
-          - aigov_policy_profile == 'default' or aigov_aws_account_id | string is match('^\d{12}$')
-        fail_msg: aigov_policy_profile must be default or demo; the demo profile needs aigov_aws_account_id (12 digits).
+          - aigov_policy_profile == 'default' or (aigov_policy_profile is match('^[a-z0-9_-]+$') and aigov_profile_file is file)
+          - aigov_profile_mode in ['enforce', 'dry_run']
+          - aigov_policy_profile == 'default' or aigov_profile_accounts | length > 0
+          - aigov_profile_accounts | reject('match', '^\d{12}$') | list | length == 0
+        fail_msg: >-
+          aigov_policy_profile must be default or the name of a directory in policies/overlays/ with a remediation.json;
+          a profile needs 12-digit allowed accounts (aigov_aws_account_id or aigov_remediation_allowed_accounts).
         quiet: true
 
     # policies/data/governance/<name>/data.json becomes data.governance.<name> (config, remediation_catalog,
-    # policy_actions). The demo profile replaces config.remediation with policies/overlays/demo/remediation.json
+    # policy_actions). A profile replaces config.remediation with policies/overlays/<profile>/remediation.json
     # in the serving bundle only.
     - name: Build the bundle (ConfigMap keys cannot hold "/", so paths become "__")
       vars:
@@ -96,19 +113,15 @@
         aigov_data: >-
           {{ dict(aigov_data_files | map('dirname') | map('basename')
                   | zip(query('ansible.builtin.file', *aigov_data_files) | map('from_json'))) }}
-        # Demo options (testing, docs/plan/09): aigov_demo_mode (enforce or dry_run), aigov_demo_allowed_accounts
-        # (default: the demo account), aigov_demo_cooldown_minutes (default: the overlay's value).
-        aigov_demo_remediation: >-
-          {{ lookup('ansible.builtin.file', aigov_repo_root ~ '/policies/overlays/demo/remediation.json') | from_json
-             | dict2items | rejectattr('key', 'equalto', '_comment') | items2dict
-             | combine({'allowed_accounts': aigov_demo_allowed_accounts | default([aigov_aws_account_id | string], true)
-                                            | map('string') | list,
-                        'mode': aigov_demo_mode | default('enforce', true)})
-             | combine({'cooldown_minutes': aigov_demo_cooldown_minutes | int}
-                       if aigov_demo_cooldown_minutes | default('', true) | string | length > 0 else {}) }}
+        aigov_profile_remediation: >-
+          {{ (lookup('ansible.builtin.file', aigov_profile_file) | from_json
+              | dict2items | rejectattr('key', 'equalto', '_comment') | items2dict
+              | combine({'allowed_accounts': aigov_profile_accounts, 'mode': aigov_profile_mode})
+              | combine({'cooldown_minutes': aigov_profile_cooldown | int} if aigov_profile_cooldown | length > 0 else {}))
+             if aigov_policy_profile != 'default' else {} }}
         aigov_config: >-
           {{ aigov_data.config | combine({'bundle_revision': aigov_bundle_revision}
-             | combine({'remediation': aigov_demo_remediation} if aigov_policy_profile == 'demo' else {})) }}
+             | combine({'remediation': aigov_profile_remediation} if aigov_policy_profile != 'default' else {})) }}
         aigov_files: "{{ aigov_rego_files.files | map(attribute='path') | sort | list }}"
         aigov_keys: >-
           {{ aigov_files | map('regex_replace', '^.*/policies/governance/', 'governance/')

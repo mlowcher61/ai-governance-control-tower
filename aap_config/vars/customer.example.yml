@@ -39,6 +39,16 @@ aigov_aws_region: us-west-1
 # launch "AI Governance - Check Environment" to discover it, then set it and re-run.
 aigov_aws_account_id: ""
 
+# Discovery scopes (runbook RB-03). Empty = the account above in aigov_aws_region, both agent platforms. To discover more
+# Regions of the same account, list them (the discovery role is global; deploy the event plumbing in each Region to get
+# change events there too, or rely on the nightly assessment for that Region):
+aigov_discovery_scopes: []
+#  - name: primary
+#    provider: aws
+#    account_ref: "111122223333"
+#    regions: [us-west-1, us-east-2]
+#    platforms: [aws.bedrock_agentcore_runtime, aws.bedrock_agents_classic]
+
 # Existing AAP credential (name or numeric ID) of type "Amazon Web Services" used as the
 # bootstrap principal. It is used to deploy the governance stacks and to assume the
 # governance roles; it never performs discovery or remediation directly.
