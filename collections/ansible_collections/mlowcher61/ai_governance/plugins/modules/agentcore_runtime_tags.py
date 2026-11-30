@@ -68,26 +68,7 @@ except ImportError:
 
 from ansible_collections.amazon.aws.plugins.module_utils.modules import AnsibleAWSModule
 from ansible_collections.amazon.aws.plugins.module_utils.retries import AWSRetry
-
-
-def tag_value(value):
-    """Tag values are strings; a YAML boolean becomes "true"/"false" (IAM conditions compare "true", not "True")."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    return str(value)
-
-
-def system_tag(key):
-    """AWS-managed tags (for example aws:cloudformation:stack-name) cannot be changed or removed."""
-    return key.lower().startswith("aws:")
-
-
-def plan(current, wanted, purge):
-    """Return (to_add, to_remove) for the current and wanted tag dicts. aws: system tags are never touched."""
-    wanted = dict((k, tag_value(v)) for k, v in wanted.items() if not system_tag(k))
-    to_add = dict((k, v) for k, v in wanted.items() if current.get(k) != v)
-    to_remove = sorted(k for k in current if k not in wanted and not system_tag(k)) if purge else []
-    return to_add, to_remove
+from ansible_collections.mlowcher61.ai_governance.plugins.module_utils.tags import plan
 
 
 def main():
