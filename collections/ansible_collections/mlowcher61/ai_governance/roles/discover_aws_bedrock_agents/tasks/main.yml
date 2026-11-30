@@ -1,0 +1,105 @@
+---
+# The listing returns each agent's instruction (its prompt), so it is no_log and only the governance fields are kept.
+- name: "List the Bedrock Agents Classic agents and their aliases in {{ aigov_region }}"
+  amazon.ai.bedrock_agent_info:
+    region: "{{ aigov_region }}"
+    access_key: "{{ aigov_session.access_key }}"
+    secret_key: "{{ aigov_session.secret_key }}"
+    session_token: "{{ aigov_session.session_token }}"
+    list_aliases: true
+  register: aigov_classic_list
+  failed_when: false
+  no_log: true
+
+- name: Keep the agents without their instructions and prompt templates
+  ansible.builtin.set_fact:
+    aigov_classic_agents: >-
+      {{ aigov_classic_list.agents | default([])
+         | map('ansible.utils.remove_keys', target=['instruction', 'prompt_override_configuration', 'memory_configuration']) | list }}
+
+- name: Keep only the requested agents
+  when: aigov_classic_agent_names | length > 0
+  ansible.builtin.set_fact:
+    aigov_classic_agents: "{{ aigov_classic_agents | selectattr('agent_name', 'in', aigov_classic_agent_names) | list }}"
+
+- name: "Record a listing failure in {{ aigov_region }} (details hidden: the listing carries agent instructions)"
+  when: aigov_classic_list.failed | default(false)
+  ansible.builtin.set_fact:
+    aigov_classic_agents: []
+    aigov_scope_errors: >-
+      {{ aigov_scope_errors + [{'region': aigov_region, 'platform': 'aws.bedrock_agents_classic', 'scope_level': true,
+         'operation': 'ListAgents', 'status': 'access_denied' if 'AccessDenied' in (aigov_classic_list.msg | default('') | string)
+         else 'error', 'error_code': 'listing_failed'}] }}
+
+- name: Read each agent's action groups (certified amazon.ai)
+  amazon.ai.bedrock_agent_action_group_info:
+    region: "{{ aigov_region }}"
+    access_key: "{{ aigov_session.access_key }}"
+    secret_key: "{{ aigov_session.secret_key }}"
+    session_token: "{{ aigov_session.session_token }}"
+    agent_name: "{{ item.agent_name }}"
+    agent_version: "{{ aigov_classic_agent_version }}"
+  loop: "{{ aigov_classic_agents }}"
+  loop_control:
+    label: "{{ item.agent_name }}"
+  register: aigov_classic_groups
+  failed_when: false
+
+- name: Read each agent's governance details (tags, guardrail, KMS key, knowledge bases, collaborators)
+  mlowcher61.ai_governance.bedrock_agent_details_info:
+    region: "{{ aigov_region }}"
+    access_key: "{{ aigov_session.access_key }}"
+    secret_key: "{{ aigov_session.secret_key }}"
+    session_token: "{{ aigov_session.session_token }}"
+    agent_id: "{{ item.agent_id }}"
+    agent_version: "{{ aigov_classic_agent_version }}"
+  loop: "{{ aigov_classic_agents }}"
+  loop_control:
+    label: "{{ item.agent_name }}"
+  register: aigov_classic_details
+
+- name: Read each agent's execution role
+  mlowcher61.ai_governance.iam_role_permissions_info:
+    region: "{{ aigov_region }}"
+    access_key: "{{ aigov_session.access_key }}"
+    secret_key: "{{ aigov_session.secret_key }}"
+    session_token: "{{ aigov_session.session_token }}"
+    role_arn: "{{ item.agent_resource_role_arn }}"
+  loop: "{{ aigov_classic_agents }}"
+  loop_control:
+    label: "{{ item.agent_name }}"
+  when: item.agent_resource_role_arn is truthy
+  register: aigov_classic_roles
+
+- name: Simulate the probe actions for each execution role
+  mlowcher61.ai_governance.iam_policy_simulation_info:
+    region: "{{ aigov_region }}"
+    access_key: "{{ aigov_session.access_key }}"
+    secret_key: "{{ aigov_session.secret_key }}"
+    session_token: "{{ aigov_session.session_token }}"
+    policy_source_arn: "{{ item.agent_resource_role_arn }}"
+    on_error: report
+    checks: "{{ aigov_discovery_probe_checks }}"
+  loop: "{{ aigov_classic_agents }}"
+  loop_control:
+    label: "{{ item.agent_name }}"
+  when: item.agent_resource_role_arn is truthy
+  register: aigov_classic_sims
+
+- name: Build the discovery records
+  ansible.builtin.set_fact:
+    aigov_scope_records: >-
+      {{ aigov_scope_records + [item.0 | mlowcher61.ai_governance.bedrock_agent_discovery_record(
+           account_ref=aigov_account_ref, region=aigov_region, details=item.1, action_groups=item.2.action_groups | default([]),
+           identity=item.3, simulation=item.4, collected_at=aigov_collected_at, environment_tag=aigov_environment_tag,
+           action_groups_status=('error' if item.2.failed | default(false) else 'collected'))] }}
+    aigov_scope_errors: >-
+      {{ aigov_scope_errors + (((item.1.errors | default([])) + (item.3.errors | default([])) + (item.4.errors | default([]))
+         + ([{'operation': 'GetAgentActionGroup', 'status': 'error', 'error_code': 'action_groups_failed',
+              'message': (item.2.msg | default('') | string)[:300]}] if item.2.failed | default(false) else []))
+         | map('combine', {'region': aigov_region, 'agent': item.0.agent_name, 'scope_level': false}) | list) }}
+  loop: >-
+    {{ aigov_classic_agents | zip(aigov_classic_details.results | default([]), aigov_classic_groups.results | default([]),
+                                  aigov_classic_roles.results | default([]), aigov_classic_sims.results | default([])) | list }}
+  loop_control:
+    label: "{{ item.0.agent_name }}"

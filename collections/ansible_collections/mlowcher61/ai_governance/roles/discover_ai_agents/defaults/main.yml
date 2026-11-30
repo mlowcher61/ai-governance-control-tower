@@ -8,7 +8,7 @@ aigov_discovery_scopes: []
 #     provider: aws
 #     account_ref: "111122223333"
 #     regions: [us-west-1]
-#     platforms: [aws.bedrock_agentcore_runtime]
+#     platforms: [aws.bedrock_agentcore_runtime, aws.bedrock_agents_classic]
 
 # Run only the scope with this name (automation orchestrator passes it). Empty = every scope.
 aigov_scope_name: ""
@@ -29,3 +29,4 @@ aigov_discovery_schema: "{{ aigov_repo_root }}/schemas/bundled/discovery-record.
 # Platform -> adapter role
 aigov_discovery_adapters:
   aws.bedrock_agentcore_runtime: mlowcher61.ai_governance.discover_aws_agentcore
+  aws.bedrock_agents_classic: mlowcher61.ai_governance.discover_aws_bedrock_agents

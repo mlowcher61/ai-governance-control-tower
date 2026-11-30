@@ -23,6 +23,14 @@
       "approved": true,
       "approved_by": "ciso-office",
       "approved_at": "2026-10-20"
+    },
+    {
+      "id": "own-claims-ml",
+      "name": "Claims ML",
+      "email": "claims-ml@example.com",
+      "approved": true,
+      "approved_by": "ciso-office",
+      "approved_at": "2026-09-20"
     }
   ],
   "registrations": [
@@ -97,6 +105,29 @@
         "reference": "RA-2026-077",
         "completed_at": "2026-10-25",
         "expires_at": "2027-10-25"
+      },
+      "sensitive_data_approval": null
+    },
+    {
+      "registration_id": "REG-0004",
+      "owner_id": "own-claims-ml",
+      "match_keys": {
+        "provider": "aws",
+        "platform": "aws.bedrock_agents_classic",
+        "account_ref": "111122223333",
+        "region": "us-west-1",
+        "name": "claims_triage_classic"
+      },
+      "business_purpose": "Triage incoming insurance claims for adjusters (Bedrock Agents Classic, customer estate)",
+      "environment": "production",
+      "data_classification": "internal",
+      "declared_model": "anthropic.claude-3-5-haiku-20241022-v1:0",
+      "approved_tools": [],
+      "risk_assessment": {
+        "status": "complete",
+        "reference": "RA-2026-022",
+        "completed_at": "2026-09-25",
+        "expires_at": "2027-09-25"
       },
       "sensitive_data_approval": null
     }

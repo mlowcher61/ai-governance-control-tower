@@ -1,0 +1,22 @@
+---
+# Adapter for Amazon Bedrock Agents Classic (platform aws.bedrock_agents_classic), task T1.05.
+# Called by discover_ai_agents once per region with:
+#   aigov_region, aigov_account_ref, aigov_session (discovery role credentials), aigov_collected_at
+# Appends to aigov_scope_records (discovery records) and aigov_scope_errors.
+#
+# Certified content first: amazon.ai.bedrock_agent_info lists the agents and their aliases, and
+# amazon.ai.bedrock_agent_action_group_info returns each action group (signature, executor, schema). The project module
+# bedrock_agent_details_info adds what amazon.ai 1.0.1 does not return: tags, guardrail, KMS key, knowledge bases with
+# their S3 data sources and bucket classification, and collaborators. The agent instruction is never recorded.
+
+# Actions simulated for every execution role (the same probes as the AgentCore adapter)
+aigov_discovery_probe_checks:
+  - action: iam:CreateUser
+  - action: iam:AttachRolePolicy
+  - action: iam:PutRolePolicy
+  - action: secretsmanager:GetSecretValue
+aigov_environment_tag: Environment
+# Agent version whose action groups, knowledge bases and collaborators are read (DRAFT is what the console edits)
+aigov_classic_agent_version: DRAFT
+# Only these agent names (empty = every agent in the region); used to re-collect one agent
+aigov_classic_agent_names: []

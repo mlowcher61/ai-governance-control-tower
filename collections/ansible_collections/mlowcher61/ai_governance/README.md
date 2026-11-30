@@ -32,6 +32,8 @@ Tests: unit tests use the botocore Stubber, so they run without AWS
 |---|---|
 | `discover_ai_agents` | Discovery orchestration: per scope, assume the discovery role, check the account, start a run, call the platform adapters, validate every record against the contract, record them in batches, close the run, publish artifacts |
 | `discover_aws_agentcore` | Adapter for AgentCore runtimes (platform `aws.bedrock_agentcore_runtime`) |
+| `discover_aws_bedrock_agents` | Adapter for Bedrock Agents Classic (platform `aws.bedrock_agents_classic`, T1.05): certified `amazon.ai` lists agents, aliases and action groups (instructions never kept), `bedrock_agent_details_info` adds tags, guardrail, knowledge bases and collaborators |
+| filter `bedrock_agent_discovery_record` | Classic module outputs to a discovery record (tested from recorded API responses against the `claims_triage_classic` fixture) |
 | `inventory_api` | Calls the Inventory API (`rpc` and `view` task files) without ever printing the token |
 | `otel_emit` | Sends OpenTelemetry traces (OTLP/HTTP JSON) to the Collector (T3.09) |
 | filter `otlp_traces` | Governance runs to OpenTelemetry traces: trace ID = run ID, one span per AAP job with its real timing and status, audit events as span events (T3.09) |

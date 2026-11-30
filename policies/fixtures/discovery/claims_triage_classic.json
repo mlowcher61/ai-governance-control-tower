@@ -1,0 +1,171 @@
+{
+ "schema_version": "1.0",
+ "provider": "aws",
+ "platform": "aws.bedrock_agents_classic",
+ "account_ref": "111122223333",
+ "region": "us-west-1",
+ "external_id": "CLM7TRG2QA",
+ "resource_ref": "arn:aws:bedrock:us-west-1:111122223333:agent/CLM7TRG2QA",
+ "name": "claims_triage_classic",
+ "status": "PREPARED",
+ "environment": "production",
+ "tags": {
+  "Owner": "claims-ml@example.com",
+  "Environment": "production",
+  "DataClassification": "internal",
+  "CostCenter": "CC-2001"
+ },
+ "attributes": {
+  "description": "Triages incoming insurance claims for adjusters.",
+  "orchestration_type": "DEFAULT",
+  "collaboration": "DISABLED",
+  "idle_session_ttl_seconds": 900,
+  "customer_encryption_key_arn": null,
+  "guardrail": null,
+  "aliases": [
+   {
+    "id": "LIVE000001",
+    "name": "live",
+    "status": "PREPARED",
+    "invocation_state": "ACCEPT_INVOCATIONS",
+    "versions": [
+     "3"
+    ]
+   }
+  ],
+  "prepared_at": "2026-11-12T09:30:00Z"
+ },
+ "evidence_status": {
+  "agent": "collected",
+  "tags": "collected",
+  "identity": "collected",
+  "identity_simulation": "collected",
+  "tools": "collected",
+  "data_sources": "collected",
+  "model": "collected"
+ },
+ "source_created_at": "2026-10-02T14:05:11Z",
+ "source_updated_at": "2026-11-12T09:30:00Z",
+ "foundation_model": {
+  "model_id": "anthropic.claude-3-5-haiku-20241022-v1:0",
+  "model_arn": null,
+  "vendor": "anthropic"
+ },
+ "identity": {
+  "principal_ref": "arn:aws:iam::111122223333:role/claims-triage-agent-role",
+  "permissions_boundary_ref": null,
+  "trust_policy": {
+   "Version": "2012-10-17",
+   "Statement": [
+    {
+     "Effect": "Allow",
+     "Principal": {
+      "Service": "bedrock.amazonaws.com"
+     },
+     "Action": "sts:AssumeRole"
+    }
+   ]
+  },
+  "tags": {
+   "Owner": "claims-ml@example.com"
+  },
+  "simulation": {
+   "iam:CreateUser": "denied",
+   "iam:AttachRolePolicy": "denied",
+   "iam:PutRolePolicy": "denied",
+   "secretsmanager:GetSecretValue": "denied"
+  },
+  "policies": [
+   {
+    "type": "customer_managed",
+    "ref": "arn:aws:iam::111122223333:policy/claims-triage-agent",
+    "name": "claims-triage-agent",
+    "default_version": "v2",
+    "statements": [
+     {
+      "sid": "InvokeModel",
+      "effect": "Allow",
+      "actions": [
+       "bedrock:InvokeModel"
+      ],
+      "not_actions": [],
+      "resources": [
+       "arn:aws:bedrock:us-west-1::foundation-model/anthropic.claude-3-5-haiku-20241022-v1:0"
+      ],
+      "has_conditions": false
+     },
+     {
+      "sid": "LookupClaims",
+      "effect": "Allow",
+      "actions": [
+       "lambda:InvokeFunction"
+      ],
+      "not_actions": [],
+      "resources": [
+       "arn:aws:lambda:us-west-1:111122223333:function:claim-lookup"
+      ],
+      "has_conditions": false
+     }
+    ]
+   }
+  ],
+  "collected_at": "2026-11-17T15:00:00Z"
+ },
+ "tools": [
+  {
+   "type": "action_group",
+   "external_id": "AGCODEINT2",
+   "name": "code-interpreter",
+   "state": "ENABLED",
+   "executor_ref": null,
+   "parent_signature": "AMAZON.CodeInterpreter",
+   "schema_hash": null,
+   "attributes": {}
+  },
+  {
+   "type": "action_group",
+   "external_id": "AGLOOKUP01",
+   "name": "claim-lookup",
+   "state": "ENABLED",
+   "executor_ref": "arn:aws:lambda:us-west-1:111122223333:function:claim-lookup",
+   "parent_signature": null,
+   "schema_hash": "27315b821d74ff3c27b0ace0731c41b584826bd30361f6a435d257f978e58c20",
+   "attributes": {
+    "description": "Looks up a claim by number."
+   }
+  }
+ ],
+ "data_sources": [
+  {
+   "type": "s3_data_source",
+   "external_id": "KBCLAIMS01/DSCLAIMS01",
+   "name": "claim-files",
+   "state": "AVAILABLE",
+   "storage_ref": "arn:aws:s3:::claims-documents",
+   "classification": "confidential",
+   "classification_source": "s3_tag",
+   "attributes": {
+    "knowledge_base_id": "KBCLAIMS01",
+    "inclusion_prefixes": [
+     "claims/"
+    ],
+    "bucket_owner_account_id": null
+   }
+  },
+  {
+   "type": "knowledge_base",
+   "external_id": "KBCLAIMS01",
+   "name": "claims-documents-kb",
+   "state": "ENABLED",
+   "storage_ref": "arn:aws:s3:::claims-documents",
+   "classification": "confidential",
+   "classification_source": "s3_tag",
+   "attributes": {
+    "status": "ACTIVE",
+    "storage_type": "OPENSEARCH_SERVERLESS",
+    "data_source_count": 1
+   }
+  }
+ ],
+ "collected_at": "2026-11-17T15:00:00Z"
+}

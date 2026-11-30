@@ -1,0 +1,162 @@
+{
+ "agent": {
+  "id": "0b7a0000-0000-4000-8000-000000000005",
+  "name": "claims_triage_classic",
+  "tags": {
+   "Owner": "claims-ml@example.com",
+   "CostCenter": "CC-2001",
+   "Environment": "production",
+   "DataClassification": "internal"
+  },
+  "region": "us-west-1",
+  "status": "PREPARED",
+  "platform": "aws.bedrock_agents_classic",
+  "provider": "aws",
+  "guardrail": null,
+  "attributes": {
+   "aliases": [
+    {
+     "id": "LIVE000001",
+     "name": "live",
+     "status": "PREPARED",
+     "versions": [
+      "3"
+     ],
+     "invocation_state": "ACCEPT_INVOCATIONS"
+    }
+   ],
+   "guardrail": null,
+   "description": "Triages incoming insurance claims for adjusters.",
+   "prepared_at": "2026-11-12T09:30:00Z",
+   "collaboration": "DISABLED",
+   "orchestration_type": "DEFAULT",
+   "idle_session_ttl_seconds": 900,
+   "customer_encryption_key_arn": null
+  },
+  "account_ref": "111122223333",
+  "environment": "production",
+  "external_id": "CLM7TRG2QA",
+  "resource_ref": "arn:aws:bedrock:us-west-1:111122223333:agent/CLM7TRG2QA",
+  "foundation_model": "anthropic.claude-3-5-haiku-20241022-v1:0",
+  "source_created_at": "2026-10-02T14:05:11Z",
+  "source_updated_at": "2026-11-12T09:30:00Z"
+ },
+ "tools": [
+  {
+   "name": "code-interpreter",
+   "type": "action_group",
+   "state": "ENABLED",
+   "external_id": "AGCODEINT2",
+   "executor_ref": null,
+   "parent_signature": "AMAZON.CodeInterpreter"
+  },
+  {
+   "name": "claim-lookup",
+   "type": "action_group",
+   "state": "ENABLED",
+   "external_id": "AGLOOKUP01",
+   "executor_ref": "arn:aws:lambda:us-west-1:111122223333:function:claim-lookup",
+   "parent_signature": null
+  }
+ ],
+ "evidence": {
+  "tags": "collected",
+  "agent": "collected",
+  "model": "collected",
+  "tools": "collected",
+  "identity": "collected",
+  "data_sources": "collected",
+  "registration": "collected",
+  "identity_simulation": "collected"
+ },
+ "identity": {
+  "policies": [
+   {
+    "ref": "arn:aws:iam::111122223333:policy/claims-triage-agent",
+    "name": "claims-triage-agent",
+    "type": "customer_managed",
+    "statements": [
+     {
+      "sid": "InvokeModel",
+      "effect": "Allow",
+      "actions": [
+       "bedrock:InvokeModel"
+      ],
+      "resources": [
+       "arn:aws:bedrock:us-west-1::foundation-model/anthropic.claude-3-5-haiku-20241022-v1:0"
+      ],
+      "not_actions": [],
+      "has_conditions": false
+     },
+     {
+      "sid": "LookupClaims",
+      "effect": "Allow",
+      "actions": [
+       "lambda:InvokeFunction"
+      ],
+      "resources": [
+       "arn:aws:lambda:us-west-1:111122223333:function:claim-lookup"
+      ],
+      "not_actions": [],
+      "has_conditions": false
+     }
+    ]
+   }
+  ],
+  "simulation": {
+   "iam:CreateUser": "denied",
+   "iam:PutRolePolicy": "denied",
+   "iam:AttachRolePolicy": "denied",
+   "secretsmanager:GetSecretValue": "denied"
+  },
+  "principal_ref": "arn:aws:iam::111122223333:role/claims-triage-agent-role",
+  "permissions_boundary_ref": null
+ },
+ "data_sources": [
+  {
+   "name": "claims-documents-kb",
+   "type": "knowledge_base",
+   "external_id": "KBCLAIMS01",
+   "storage_ref": "arn:aws:s3:::claims-documents",
+   "classification": "confidential",
+   "classification_source": "s3_tag"
+  },
+  {
+   "name": "claim-files",
+   "type": "s3_data_source",
+   "external_id": "KBCLAIMS01/DSCLAIMS01",
+   "storage_ref": "arn:aws:s3:::claims-documents",
+   "classification": "confidential",
+   "classification_source": "s3_tag"
+  }
+ ],
+ "registration": {
+  "owner": {
+   "id": "own-claims-ml",
+   "name": "Claims ML",
+   "approved": true,
+   "approved_at": "2026-09-20T00:00:00Z",
+   "approved_by": "ciso-office"
+  },
+  "status": "registered",
+  "environment": "production",
+  "approved_tools": [],
+  "declared_model": "anthropic.claude-3-5-haiku-20241022-v1:0",
+  "registration_id": "REG-0004",
+  "risk_assessment": {
+   "status": "complete",
+   "reference": "RA-2026-022",
+   "expires_at": "2027-09-25T00:00:00Z",
+   "completed_at": "2026-09-25T00:00:00Z"
+  },
+  "business_purpose": "Triage incoming insurance claims for adjusters (Bedrock Agents Classic, customer estate)",
+  "data_classification": "internal",
+  "sensitive_data_approval": null
+ },
+ "schema_version": "1.0",
+ "evaluation": {
+  "governance_run_id": "6f1c0000-0000-4000-8000-0000000000aa",
+  "evaluated_at": "2026-11-17T15:04:05Z",
+  "purpose": "assessment"
+ }
+}

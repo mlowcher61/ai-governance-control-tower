@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Contract test through the Inventory API (T1.03): discovery fixtures in -> policy inputs out.
 
-Loads policies/fixtures/registry.json (api.load_registry) and the four demo discovery records
+Loads policies/fixtures/registry.json (api.load_registry) and the demo discovery records (four AgentCore runtimes and
+one Bedrock Agents Classic agent built from recorded API responses, T1.05)
 (api.record_discovery), reads api.evaluation_inputs, adds the 'evaluation' block the Evaluate job adds,
 and checks that each result:
   * validates against schemas/policy-input.v1.json, and
@@ -103,7 +104,7 @@ for path in sorted((FIXTURES / "inputs").glob("*.json")):
 # 3. Golden OPA results in through api.record_evaluation -> agent status and findings out
 EXPECTED = FIXTURES / "expected"
 STATUS = {"payments_dispute_assistant": "compliant", "quick_helper_bot": "noncompliant",
-          "hr_faq_agent": "noncompliant", "research_runtime": "unknown"}
+          "hr_faq_agent": "noncompliant", "research_runtime": "unknown", "claims_triage_classic": "noncompliant"}
 gov_run = "6f1c0000-0000-4000-8000-0000000000aa"
 for row in rows:
     name = row["input"]["agent"]["name"]
@@ -129,7 +130,10 @@ findings = call("GET", "/findings_for_explanation?select=finding_id,policy_id,fi
 ffe = Draft202012Validator({"$ref": "https://github.com/mlowcher61/ai-governance-control-tower/schemas/findings-for-explanation.v1.json"},
                            registry=registry)
 errors = [f"{list(e.absolute_path)}: {e.message}" for e in ffe.iter_errors(findings)]
-expected_open = 6 + 1 + 1 + 1  # quick_helper_bot 6 fails + MDL unknown, hr_faq_agent RSK, research_runtime MDL unknown
+# quick_helper_bot 6 fails + MDL unknown, hr_faq_agent RSK, research_runtime MDL unknown,
+# claims_triage_classic DATA, GRD and TOOL (Bedrock Agents Classic)
+# 12 open findings; the contract caps one AI explanation batch at 10 (schemas/findings-for-explanation.v1.json)
+expected_open = min(6 + 1 + 1 + 1 + 3, 10)
 if errors:
     print(f"FAIL  findings_for_explanation breaks the contract: {errors[:3]}")
     failures += 1
