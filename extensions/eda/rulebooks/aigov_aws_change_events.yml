@@ -5,10 +5,15 @@
 # from real events in eda/fixtures/events/) and launches "AI Governance - Process Change Event" for each relevant change.
 # Rules are evaluated in order and the first match wins:
 #   1. changes made by the governance roles themselves are dropped (loop prevention, failure case F-13);
-#   2. agent (Bedrock Agents / AgentCore) changes, at most one job per resource every 2 minutes (one rule per event shape,
+#   2. agent (Bedrock Agents / AgentCore) changes, at most one job per resource every 15 seconds (one rule per event shape,
 #      so each throttle groups by an attribute its events always carry);
-#   3. IAM role permission changes, at most one job per role every 2 minutes.
-# Throttling keeps the first event of a burst; Process Change Event re-reads the current state, so nothing is lost.
+#   3. IAM role permission changes, at most one job per role every 15 seconds.
+# Throttling (once_within) keeps the FIRST event of a burst and drops the rest of the window. That loses nothing only
+# because the window is shorter than the time before the first event's re-collection reads AWS (Process Change Event and
+# Assess Agents each start a fresh job pod: at least about 35-45 s), so every dropped change happened before that read.
+# A 2-minute window dropped a revoke made 80 s after a grant, and an escalation right after another change on the same
+# role would have waited for the nightly assessment (found by the Stage 3 test, T3.12). once_after is not used: it
+# passes the collected events to the action instead of one event.
 # Conditions use == with or: a list membership test ("in [...]") never matched on the AAP 2.7 decision environment
 # (T3.02: real AgentCore TagResource events were consumed without any rule firing).
 # Variables (activation extra vars and the EDA credential "AI Governance - EDA Queue Reader"):
@@ -40,7 +45,7 @@
         and event.body.detail.errorCode is not defined
         and event.body.detail.requestParameters.resourceArn is defined
       throttle:
-        once_within: 2 minutes
+        once_within: 15 seconds
         group_by_attributes:
           - event.body.detail.requestParameters.resourceArn
       action:
@@ -57,7 +62,7 @@
         and event.body.detail.errorCode is not defined
         and event.body.detail.requestParameters.agentRuntimeId is defined
       throttle:
-        once_within: 2 minutes
+        once_within: 15 seconds
         group_by_attributes:
           - event.body.detail.requestParameters.agentRuntimeId
       action:
@@ -74,7 +79,7 @@
         and event.body.detail.errorCode is not defined
         and event.body.detail.requestParameters.agentId is defined
       throttle:
-        once_within: 2 minutes
+        once_within: 15 seconds
         group_by_attributes:
           - event.body.detail.requestParameters.agentId
       action:
@@ -103,7 +108,7 @@
         and event.body.detail.errorCode is not defined
         and event.body.detail.requestParameters.roleName is defined
       throttle:
-        once_within: 2 minutes
+        once_within: 15 seconds
         group_by_attributes:
           - event.body.detail.requestParameters.roleName
       action:
