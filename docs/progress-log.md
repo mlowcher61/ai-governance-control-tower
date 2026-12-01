@@ -1711,6 +1711,32 @@ The result expressions were tested on 2.16 with passing and failing inputs befor
 
 ---
 
+## 2026-12-01 - T3.12 rehearsal: the event-driven demo with a human approver
+
+Demo script Variant B, on mk6hb, with the user as the approver in automation orchestrator. Nobody launched anything
+between the change and the approval.
+
+| Time (UTC) | Step | Job |
+|---|---|---|
+| 16:29:24 | A "developer" (the bootstrap user) attaches AdministratorAccess to the compliant agent `payments_dispute_assistant` | Set Demo Scenario 1646 |
+| 16:30:05 | Process Change Event receives the `AttachRolePolicy` event (41 s later) | 1648 |
+| 16:30:26 | Assess Agents (WF-03) opens a new IAM-001 violation | 1649 |
+| 16:31:02 | WF-03 starts WF-02 for the finding | Trigger Remediation Workflows 1651 |
+| 16:32:05 | Reassess confirms it live: noncompliant | 1654 |
+| 16:32:41 | Plan: dry run, AI agrees (advisory), route **approval** (production, critical, high impact); remediation `34e83152` | 1655 |
+| 16:38:25 | **The user approved in AO**; WF-02 recorded the decision from the AO approvals API (`decided_by: admin`, source `ao`) | 1657 |
+| 16:39:12 | Execute: step 1 attaches the approved policy (already present), step 2 detaches AdministratorAccess | 1659 |
+| 16:39:48 | Verify: independent re-collection, IAM-001 **pass**, administrator probes **all denied**, no regressions, runtime READY; finding **resolved** | 1660 |
+| 16:40:41 | Outcome `remediated`, audit trail complete | 1663 |
+
+From the change to a verified fix took **11 minutes**: about 5 of machine time and 6 waiting for the human decision.
+Every governance job ran as `svc-aigov-ao`. The agent is back at its baseline, so no reset is needed.
+
+One operator note: an interrupted launch of Set Demo Scenario had in fact started (job 1646). The retry (1650) found
+the policy already attached and changed nothing, because the modules are idempotent.
+
+---
+
 ## Open items (2026-11-23)
 
 | Item | Notes |
@@ -1729,7 +1755,6 @@ The result expressions were tested on 2.16 with passing and failing inputs befor
 | ServiceNow incident INC0011650 | Opened by the T2.10 test for finding `48d2d805` (MDL-001, missing evidence); close it in ServiceNow when no longer needed |
 | OPA decision IDs | Empty in plan records until OPA decision logging is enabled; the bundle revision identifies the policy version |
 | Workstation `~/.ansible/collections` mock modules | Reinstall the real collections there if other projects need them |
-| Demo rehearsal, event-driven variant | Variant B of the demo script (a live AdministratorAccess grant, then WF-03, WF-02, approval in AO, Execute, Verify) needs a human approver; ran once in T3.03; rehearse before a customer demo |
 | Runbook walkthrough by a second engineer | T3.11 acceptance: the runbooks were checked against the code by an independent reviewer and the safe steps drilled live; a person on your team should walk through them |
 | Finding IDs on the dashboards | Several runbooks need a finding ID; the dashboards do not show it (ServiceNow correlation ID, WF-02 input or the Evaluate job artifacts do). A column in *Inventory and Findings* would help (render-check it first) |
 | Multi-account governance | One AWS account per installation; per-scope role credentials (then StackSets) are the next step (RB-03, Stage 3 plan section 11.1) |
