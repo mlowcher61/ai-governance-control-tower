@@ -28,6 +28,8 @@
     aigov_sweep_approval_stale_minutes: 300
     aigov_sweep_missing_hours: 24
     aigov_servicenow_assignment_group: ""
+    # The broken-audit-chain alert goes to the security team (runbook RB-09); empty = the assignment group
+    aigov_servicenow_security_group: ""
   tasks:
     - name: Check the Inventory API credential (remediator)
       ansible.builtin.include_role:
@@ -130,10 +132,12 @@
       ansible.builtin.include_tasks: tasks/alert.yml
       vars:
         aigov_alert_key: audit-chain
+        aigov_alert_group: "{{ aigov_servicenow_security_group }}"
         aigov_alert_title: "AI governance: the audit hash chain is broken at event {{ aigov_sweep.chain.broken_id }}"
         aigov_alert_text: >-
           Reconcile and Sweep found audit event {{ aigov_sweep.chain.broken_id }} altered or out of sequence
-          ({{ aigov_sweep.chain.reason }}). Audit events are append-only; investigate database access immediately.
+          ({{ aigov_sweep.chain.reason }}). Audit events are append-only; treat this as a security incident and follow
+          runbook RB-09 (docs/runbooks/RB-09-audit-chain-failure.md).
 
     - name: Alert on dead letters
       when: aigov_dead_letters | int > 0

@@ -80,6 +80,9 @@ aigov_servicenow_assignment_group: ""
 # ServiceNow group that receives the approval requests (runbook RB-07): Plan Remediation opens an incident when a
 # remediation waits for approval, and it is resolved when the decision is recorded. Empty = the assignment group above.
 aigov_servicenow_approver_group: ""
+# ServiceNow group for security alerts: a broken audit hash chain found by Reconcile and Sweep or by the daily backup's
+# full check (runbook RB-09). Empty = the assignment group.
+aigov_servicenow_security_group: ""
 # Namespace of the AO installation (used by "AI Governance - Configure AO Network Allowlist").
 aigov_ao_namespace: automation-orchestrator
 # LLM model the AI explanation step uses (name in the AO LLM integration); recorded with each explanation.

@@ -5,6 +5,10 @@
 #   RESTORE_MODE=replace  restore into a new database, verify it, then swap names: the live database is RENAMED (kept,
 #                         as <db>_replaced_<time>), never dropped, and the restored one takes its name. Requires
 #                         RESTORE_CONFIRM="replace <db>". Stop the database clients first (the restore job does).
+#   RESTORE_MODE=forensic restore into <db>_forensic_<time> and KEEP it, read-only, reachable only by the database
+#                         administrator (no grants for the API or Grafana), to compare rows during an investigation
+#                         (runbook RB-09). A broken chain is reported, not refused: inspecting it is the point. Drop the
+#                         database by hand when the investigation is closed.
 #
 # Verification (both modes): the SHA-256 file matches, the archive restores without error, the live database's
 # database-level grants are copied (they are not in the archive), the audit hash chain of the restored copy is intact
@@ -27,7 +31,8 @@ case "$mode" in
   replace)
     [[ "${RESTORE_CONFIRM:-}" == "replace ${live}" ]] || { echo "ERROR: set RESTORE_CONFIRM=\"replace ${live}\" to replace the live database" >&2; exit 2; }
     target="${live}_restore_${stamp}" ;;
-  *) echo "ERROR: RESTORE_MODE must be drill or replace" >&2; exit 2 ;;
+  forensic) target="${live}_forensic_${stamp}" ;;
+  *) echo "ERROR: RESTORE_MODE must be drill, replace or forensic" >&2; exit 2 ;;
 esac
 
 file=${RESTORE_FILE:-$(ls -1t "$dir/${live}"-*.dump 2>/dev/null | head -1 | xargs -r basename)}
@@ -43,8 +48,12 @@ q -d postgres -c "DROP DATABASE IF EXISTS \"$target\"" -c "CREATE DATABASE \"$ta
 pg_restore --exit-on-error --no-password --dbname="$target" "$dir/$file"
 
 # Database-level grants are not in the archive (pg_dump without --create): copy the live database's, so the restored
-# copy keeps the bootstrap hardening (no PUBLIC access, CONNECT only for the API and Grafana roles).
-if [[ -n "$(q -d postgres -c "SELECT datacl FROM pg_database WHERE datname = '$live' AND datacl IS NOT NULL")" ]]; then
+# copy keeps the bootstrap hardening (no PUBLIC access, CONNECT only for the API and Grafana roles). A forensic copy gets
+# no grants at all: only the administrator reaches it.
+if [[ "$mode" == "forensic" ]]; then
+  q -d postgres -c "REVOKE ALL ON DATABASE \"$target\" FROM PUBLIC" \
+               -c "ALTER DATABASE \"$target\" SET default_transaction_read_only = on"
+elif [[ -n "$(q -d postgres -c "SELECT datacl FROM pg_database WHERE datname = '$live' AND datacl IS NOT NULL")" ]]; then
   q -d postgres -c "REVOKE ALL ON DATABASE \"$target\" FROM PUBLIC"
   q -d postgres -c "SELECT format('GRANT %s ON DATABASE %I TO %s', a.privilege_type, '$target',
                       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END)
@@ -54,7 +63,9 @@ fi
 acl_of() { q -d postgres -c "SELECT coalesce(string_agg(DISTINCT pg_get_userbyid(a.grantee) || ':' || a.privilege_type, ',' ORDER BY
            pg_get_userbyid(a.grantee) || ':' || a.privilege_type), 'default') FROM pg_database d LEFT JOIN LATERAL aclexplode(d.datacl) a
            ON a.grantee <> d.datdba WHERE d.datname = '$1'"; }
-[[ "$(acl_of "$target")" == "$(acl_of "$live")" ]] || { echo "ERROR: the restored database's grants differ from the live database's" >&2; exit 6; }
+if [[ "$mode" != "forensic" ]]; then
+  [[ "$(acl_of "$target")" == "$(acl_of "$live")" ]] || { echo "ERROR: the restored database's grants differ from the live database's" >&2; exit 6; }
+fi
 
 broken=$(q -d "$target" -c "SELECT count(*) FROM aigov.verify_audit_chain(0)")
 chain=$([[ "$broken" == "0" ]] && echo intact || echo broken)
@@ -65,6 +76,14 @@ live_version=$(q -d "$live" -c "SELECT coalesce(max(version), '-') FROM aigov.sc
 agents=$(q -d "$target" -c "SELECT count(*) FROM aigov.ai_agents")
 findings=$(q -d "$target" -c "SELECT count(*) FROM aigov.findings")
 facts="file=$file chain=$chain audit_events=$events last_audit_id=$last_id last_audit_at=$last_at schema_version=$version live_schema_version=$live_version agents=$agents findings=$findings"
+if [[ "$mode" == "forensic" ]]; then
+  swapped=yes   # keep it
+  # a forensic copy is access to evidence: record who made which copy, in the live audit trail
+  q -d "$live" -c "SELECT aigov.audit('db.forensic_copy', 'human', '$(printf '%s' "$actor" | tr -cd 'A-Za-z0-9@._-')', 'db',
+    details => jsonb_build_object('backup', '$file', 'database', '$target', 'chain', '$chain', 'last_audit_id', $last_id))" > /dev/null
+  echo "AIGOV_RESTORE mode=forensic result=kept $facts forensic_db=$target"
+  exit 0
+fi
 [[ "$chain" == "intact" && "$version" != "-" ]] || { echo "AIGOV_RESTORE mode=$mode result=refused $facts"; exit 5; }
 
 if [[ "$mode" == "drill" ]]; then

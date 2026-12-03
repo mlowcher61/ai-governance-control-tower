@@ -110,6 +110,7 @@ aigov_aws_templates:
       aigov_sweep_approval_stale_minutes: 300
       aigov_sweep_missing_hours: 24
       aigov_servicenow_approver_group: "{{ aigov_servicenow_approver_group | default('', true) }}"
+      aigov_servicenow_security_group: "{{ aigov_servicenow_security_group | default('', true) }}"
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Run Nightly Assessment
@@ -550,13 +551,17 @@ aigov_platform_templates:
     playbook: playbooks/platform/db_backup.yml
     credentials:
       - "{{ aigov_openshift_credential }}"
+      # a broken audit chain found by the full check raises the ServiceNow alert to the security team (RB-09)
+      - AI Governance - ServiceNow
+      - AI Governance - Inventory API (remediator)
     extra_vars:
       aigov_platform_namespace: "{{ aigov_platform_namespace }}"
       aigov_db_backup_keep: "{{ aigov_db_backup_keep | default(14) }}"
+      aigov_servicenow_security_group: "{{ aigov_servicenow_security_group | default('', true) }}"
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Restore Governance Database
-    description: "T3.11 - drill (default): restore a backup into a scratch database and verify it; replace: disaster recovery, keeps the old database (RB-11)"
+    description: "T3.11 - drill (default) verifies a backup; forensic keeps a read-only copy for an investigation (RB-09); replace: disaster recovery (RB-11)"
     playbook: playbooks/platform/db_restore.yml
     credentials:
       - "{{ aigov_openshift_credential }}"

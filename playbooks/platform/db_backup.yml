@@ -25,6 +25,9 @@
     aigov_db_name: aigov
     aigov_db_backup_keep: 14
     aigov_db_backup_storage: 5Gi
+    # A broken audit chain found by the full check raises the ServiceNow alert to the security team (runbook RB-09)
+    aigov_servicenow_assignment_group: ""
+    aigov_servicenow_security_group: ""
     aigov_platform_labels:
       app.kubernetes.io/part-of: ai-governance
       app.kubernetes.io/managed-by: ai-governance-control-tower
@@ -65,7 +68,26 @@
           audit_chain: "{{ aigov_dbops_result.chain }}"
         per_host: false
 
-    # The full chain check covers rows the hourly sweep no longer re-reads (it verifies only new events)
+    # The full chain check covers rows the hourly sweep no longer re-reads (it verifies only new events), so it raises
+    # the same alert as the sweep (one ServiceNow incident, correlation aigov-audit-chain). Never stops the job by itself.
+    - name: Alert the security team about a broken audit chain
+      when: aigov_dbops_result.chain | default('') == 'broken'
+      block:
+        - name: Raise the audit chain alert
+          ansible.builtin.include_tasks: ../reconcile/tasks/alert.yml
+          vars:
+            aigov_alert_key: audit-chain
+            aigov_alert_group: "{{ aigov_servicenow_security_group }}"
+            aigov_alert_title: "AI governance: the audit hash chain is broken at event {{ aigov_dbops_result.broken_id }}"
+            aigov_alert_text: >-
+              The full audit chain verification of the daily backup found event {{ aigov_dbops_result.broken_id }} altered
+              or out of sequence. The backup {{ aigov_dbops_result.file }} (SHA-256 {{ aigov_dbops_result.sha256 }}) is kept
+              as evidence. Treat this as a security incident and follow runbook RB-09.
+      rescue:
+        - name: Report that the alert could not be raised (the job still fails below)
+          ansible.builtin.debug:
+            msg: "Audit chain alert not raised: {{ ((ansible_failed_result.msg | default('error')) | string)[:300] }}"
+
     - name: Fail when the full audit chain verification found a broken link
       ansible.builtin.assert:
         that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.chain == 'intact'

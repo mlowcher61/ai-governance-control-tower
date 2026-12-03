@@ -8,6 +8,11 @@
 #                                        (kept, never dropped) and gives the restored one its name; records a
 #                                        db.restored audit event; starts the clients again. Needs
 #                                        aigov_restore_confirm: "replace aigov".
+#   aigov_restore_mode: forensic         investigation (runbook RB-09): restore a backup into a KEPT, read-only database
+#                                        aigov_forensic_<time> that only the database administrator can reach, to compare
+#                                        rows; a broken chain is reported, not refused; audited (db.forensic_copy) in the
+#                                        live trail. The live database and its clients are untouched. Drop it by hand when
+#                                        the investigation is closed.
 # Checks (both modes): the SHA-256 file matches, the archive restores without error, the audit hash chain is intact from
 # the first event, the schema has migrations, and the database-level grants match the live database (they are not in
 # the archive, so they are copied). A failed check refuses the restore and drops the scratch copy.
@@ -15,7 +20,7 @@
 # replaced database (runbook RB-11 says how to account for them); then run Apply Database Migrations and Reconcile and Sweep.
 #
 # Credentials: "OpenShift or Kubernetes API Bearer Token". Artifacts: restore_mode, restore_result, backup_file, chain,
-# audit_events, last_audit_id, last_audit_at, schema_version, live_schema_version, replaced_database.
+# audit_events, last_audit_id, last_audit_at, schema_version, live_schema_version, replaced_database, forensic_database.
 - name: AI Governance - restore the governance database
   hosts: localhost
   connection: local
@@ -39,11 +44,11 @@
       ansible.builtin.assert:
         that:
           - lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | length > 0
-          - aigov_restore_mode in ['drill', 'replace']
+          - aigov_restore_mode in ['drill', 'replace', 'forensic']
           - aigov_restore_file | length == 0 or aigov_restore_file is match('^[A-Za-z0-9_.-]+[.]dump$')
           - aigov_restore_mode == 'drill' or aigov_restore_confirm == 'replace ' ~ aigov_db_name
         fail_msg: >-
-          Attach the OpenShift credential; aigov_restore_mode is drill or replace; replace also needs
+          Attach the OpenShift credential; aigov_restore_mode is drill, replace or forensic; replace also needs
           aigov_restore_confirm: "replace {{ aigov_db_name }}".
         quiet: true
 
@@ -97,7 +102,7 @@
 
     - name: Check the restore result
       ansible.builtin.assert:
-        that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.result | default('') in ['verified', 'replaced']
+        that: (aigov_dbops_succeeded | bool) and aigov_dbops_result.result | default('') in ['verified', 'replaced', 'kept']
         fail_msg: "The restore did not pass its checks: {{ aigov_dbops_result | default({}) | to_json }} {{ aigov_dbops_log[-5:] }}"
         quiet: true
 
@@ -114,6 +119,7 @@
           schema_version: "{{ aigov_dbops_result.schema_version }}"
           live_schema_version: "{{ aigov_dbops_result.live_schema_version | default('') }}"
           replaced_database: "{{ aigov_dbops_result.replaced_db | default('') }}"
+          forensic_database: "{{ aigov_dbops_result.forensic_db | default('') }}"
         per_host: false
 
     - name: Say what to do next after a replace
