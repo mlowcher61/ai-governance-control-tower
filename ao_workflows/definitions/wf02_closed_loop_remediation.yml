@@ -209,7 +209,7 @@ nodes:
     type: approval
     position: {x: 1820, y: 240}
     prompt: "${activity_plan.artifacts.approval_summary}"
-    decision_window: 3600
+    decision_window: 14400
     fallback_decision: reject
     settings:
       continue_on_failure: true
@@ -301,7 +301,7 @@ nodes:
       ${activity_context.artifacts.agent_name}? Outcome so far: ${activity_outcome.artifacts.outcome}.
       Rolling back restores the state before the remediation, which may RE-INTRODUCE the risk. Re-attaching
       administrator policies is never automated: in that case the job lists the steps for a person instead.
-    decision_window: 3600
+    decision_window: 14400
     fallback_decision: reject
     settings:
       continue_on_failure: true
@@ -419,7 +419,7 @@ nodes:
       ${activity_context.artifacts.agent_name}? Outcome so far: ${activity_outcome_auto.artifacts.outcome}.
       Rolling back restores the state before the remediation, which may RE-INTRODUCE the risk. Re-attaching
       administrator policies is never automated: in that case the job lists the steps for a person instead.
-    decision_window: 3600
+    decision_window: 14400
     fallback_decision: reject
     settings:
       continue_on_failure: true

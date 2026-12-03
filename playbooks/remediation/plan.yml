@@ -31,6 +31,12 @@
     aigov_ai_recommendation: {}
     # Preview (testing, docs/plan/09 F-04/F-05): compute and report the route without recording a remediation
     aigov_plan_preview: false
+    # The approval window of WF-02 (decision_window in ao_workflows/definitions/wf02_closed_loop_remediation.yml), shown in
+    # the ServiceNow approval incident; the AO URL for the approvers (aigov_ao_url, from config as code)
+    aigov_approval_window_hours: 4
+    aigov_ao_url: ""
+    aigov_servicenow_assignment_group: ""
+    aigov_servicenow_approver_group: ""
     aigov_plan: {remediation_id: "", route: halt, reason: "not planned", action_type: none, approval_summary: "", rollback_available: "no",
                  halt_outcome: halted, route_precheck: ""}
   tasks:
@@ -396,6 +402,29 @@
             aigov_summary: >-
               {{ aigov_summary_full if aigov_summary_full | length <= 2000
                  else aigov_summary_full[:1880] ~ '\n\n... (shortened; the full plan is in the remediation record)' }}
+
+        # RB-07: tell the approvers in ServiceNow that a decision is waiting (never changes the plan)
+        - name: Open the approval incident in ServiceNow
+          when: aigov_route.route == 'approval' and not (aigov_plan_preview | bool) and (aigov_remediation_id | default('')) | length > 0
+          block:
+            - name: Open the approval incident
+              ansible.builtin.include_tasks: tasks/notify_approval.yml
+              vars:
+                aigov_approval_note:
+                  event: requested
+                  remediation_id: "{{ aigov_remediation_id }}"
+                  finding_id: "{{ aigov_ctx.finding_id }}"
+                  governance_run_id: "{{ aigov_governance_run_id }}"
+                  agent_name: "{{ aigov_ctx.agent_name }}"
+                  policy_id: "{{ aigov_ctx.policy_id }}"
+                  severity: "{{ aigov_ctx.severity }}"
+                  action_type: "{{ aigov_authz.selected_action }}"
+                  summary: "{{ aigov_summary }}"
+                  window_hours: "{{ aigov_approval_window_hours }}"
+          rescue:
+            - name: Report the notification problem (the plan stands)
+              ansible.builtin.debug:
+                msg: "Approval incident not opened: {{ ((ansible_failed_result.msg | default('error')) | string)[:300] }}"
 
         - name: Build the plan artifacts
           ansible.builtin.set_fact:

@@ -4,8 +4,8 @@
 BEGIN;
 DO $$
 BEGIN
-  IF NOT has_function_privilege('aigov_remediator', 'api.reconcile_sweep(integer,integer)', 'EXECUTE')
-     OR has_function_privilege('aigov_reader', 'api.reconcile_sweep(integer,integer)', 'EXECUTE') THEN
+  IF NOT has_function_privilege('aigov_remediator', 'api.reconcile_sweep(integer,integer,integer)', 'EXECUTE')
+     OR has_function_privilege('aigov_reader', 'api.reconcile_sweep(integer,integer,integer)', 'EXECUTE') THEN
     RAISE EXCEPTION 'reconcile_sweep grants are wrong';
   END IF;
   IF (SELECT array_agg(p ORDER BY p) FROM aigov.jsonb_diff_paths('{"a": 1, "t": {"x": "1", "y": "2"}, "l": [1]}', '{"a": 1, "t": {"x": "9"}, "l": [1, 2], "n": true}') p)
@@ -28,7 +28,7 @@ INSERT INTO aigov.findings (id, agent_id, policy_id, finding_type, severity, fin
   ('00000000-0000-0000-0000-00000000f523', '00000000-0000-0000-0000-00000000f511', 'AIGOV-REG-001', 'violation', 'high', 'f3', 'x', 'remediating'),
   ('00000000-0000-0000-0000-00000000f524', '00000000-0000-0000-0000-00000000f511', 'AIGOV-OWN-001', 'violation', 'high', 'f4', 'x', 'remediating');
 INSERT INTO aigov.remediation_actions (id, governance_run_id, finding_id, action_type, mode, status, authz_decision, attempt_number, updated_at) VALUES
-  ('00000000-0000-0000-0000-00000000f531', '00000000-0000-0000-0000-00000000f502', '00000000-0000-0000-0000-00000000f521', 'iam_replace_managed_policy', 'enforce', 'awaiting_approval', '{}', 1, now() - interval '5 hours'),
+  ('00000000-0000-0000-0000-00000000f531', '00000000-0000-0000-0000-00000000f502', '00000000-0000-0000-0000-00000000f521', 'iam_replace_managed_policy', 'enforce', 'awaiting_approval', '{}', 1, now() - interval '6 hours'),
   ('00000000-0000-0000-0000-00000000f532', '00000000-0000-0000-0000-00000000f502', '00000000-0000-0000-0000-00000000f522', 'agentcore_apply_governance_tags', 'enforce', 'planned', '{}', 1, now() - interval '5 hours'),
   ('00000000-0000-0000-0000-00000000f533', '00000000-0000-0000-0000-00000000f502', '00000000-0000-0000-0000-00000000f523', 'agentcore_apply_governance_tags', 'enforce', 'approved', '{}', 1, now() - interval '5 hours'),
   ('00000000-0000-0000-0000-00000000f534', '00000000-0000-0000-0000-00000000f502', '00000000-0000-0000-0000-00000000f524', 'agentcore_apply_governance_tags', 'enforce', 'executing', '{}', 1, now() - interval '5 hours');

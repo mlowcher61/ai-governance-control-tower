@@ -1,0 +1,109 @@
+---
+# ServiceNow incident for a remediation approval (runbook RB-07), with the certified servicenow.itsm collection.
+# One incident per remediation approval (correlation ID aigov-approval-<remediation_id>), assigned to the approver group
+# (credential field approver_group, else the assignment group):
+#   aigov_approval_note.event == requested -> open it with the approval summary and the deadline;
+#   aigov_approval_note.event == decided   -> resolve the open one with the decision (approved, rejected, expired).
+# Input aigov_approval_note: {event, remediation_id, finding_id, governance_run_id, agent_name, policy_id, severity,
+#   action_type, summary, window_hours, decision, decided_by, notes}.
+# Sets aigov_approval_notification {result: created|resolved|not_needed|skipped|failed, incident, error}. Never fails: a
+# ServiceNow problem is reported and audited, it does not change the governance decision.
+- name: Prepare the approval incident
+  ansible.builtin.set_fact:
+    aigov_ap_configured: "{{ lookup('ansible.builtin.env', 'SN_HOST') | length > 0 }}"
+    aigov_ap_correlation: "aigov-approval-{{ aigov_approval_note.remediation_id }}"
+    aigov_ap_group: >-
+      {{ aigov_servicenow_approver_group | default('', true) or aigov_servicenow_assignment_group | default('', true) }}
+    aigov_ap_text: |-
+      {% if aigov_approval_note.event == 'requested' -%}
+      A remediation is waiting for an approval decision in automation orchestrator ({{ aigov_ao_url | default('', true) or 'AO' }}, Approvals).
+      Decide within {{ aigov_approval_note.window_hours }} hours; without a decision it expires and nothing is changed.
+      The approver must not be the agent's owner.
+
+      {{ aigov_approval_note.summary | default('', true) | truncate(3000) }}
+      {%- else -%}
+      {% set by = aigov_approval_note.decided_by | default('', true) -%}
+      Approval decision recorded: {{ aigov_approval_note.decision }}{{ (' by ' ~ by) if by else '' }}.
+      {{ aigov_approval_note.notes | default('', true) | truncate(600) }}
+      {%- endif %}
+
+      Remediation ID: {{ aigov_approval_note.remediation_id }}
+      Finding ID: {{ aigov_approval_note.finding_id | default('-', true) }}
+      Governance run: {{ aigov_approval_note.governance_run_id | default('-', true) }}
+
+- name: Report that ServiceNow is not configured
+  when: not (aigov_ap_configured | bool)
+  ansible.builtin.set_fact:
+    aigov_approval_notification:
+      result: skipped
+      incident: ""
+      error: no ServiceNow instance in the credential AI Governance - ServiceNow
+
+- name: Open or resolve the approval incident
+  when: aigov_ap_configured | bool
+  block:
+    - name: Find the open approval incident
+      servicenow.itsm.incident_info:
+        sysparm_query: "correlation_id={{ aigov_ap_correlation }}^active=true"
+      register: aigov_ap_existing
+
+    - name: Keep the open approval incident
+      ansible.builtin.set_fact:
+        aigov_ap_incident: "{{ aigov_ap_existing.records | first | default({}) }}"
+
+    - name: Open the approval incident
+      when: aigov_approval_note.event == 'requested' and aigov_ap_incident.number is not defined
+      servicenow.itsm.incident:
+        state: new
+        short_description: >-
+          AI governance approval needed: {{ aigov_approval_note.action_type | default('remediation', true) | replace('_', ' ') }} on
+          {{ aigov_approval_note.agent_name | default('an AI agent', true) }} ({{ aigov_approval_note.policy_id | default('-', true) }})
+        description: "{{ aigov_ap_text }}"
+        urgency: "{{ {'critical': 'high', 'high': 'high', 'medium': 'medium'}[aigov_approval_note.severity | default('low', true)] | default('low') }}"
+        impact: medium
+        other: >-
+          {{ {'correlation_id': aigov_ap_correlation, 'correlation_display': 'AI Governance Control Tower'}
+             | combine({'assignment_group': aigov_ap_group} if aigov_ap_group | length > 0 else {}) }}
+      register: aigov_ap_created
+
+    - name: Resolve the approval incident with the decision
+      when: aigov_approval_note.event == 'decided' and aigov_ap_incident.number is defined
+      servicenow.itsm.incident:
+        number: "{{ aigov_ap_incident.number }}"
+        state: resolved
+        close_code: Solved (Permanently)
+        close_notes: "{{ aigov_ap_text }}"
+
+    - name: Report the approval notification
+      ansible.builtin.set_fact:
+        aigov_approval_notification:
+          result: >-
+            {{ ('created' if aigov_ap_incident.number is not defined else 'not_needed') if aigov_approval_note.event == 'requested'
+               else ('resolved' if aigov_ap_incident.number is defined else 'not_needed') }}
+          incident: "{{ aigov_ap_incident.number | default((aigov_ap_created.record | default({})).number | default('', true)) }}"
+          error: ""
+  rescue:
+    - name: Report the ServiceNow problem (the decision stands)
+      ansible.builtin.set_fact:
+        aigov_approval_notification:
+          result: failed
+          incident: ""
+          error: "{{ ((ansible_failed_result.msg | default('ServiceNow error')) | string)[:300] }}"
+
+- name: Audit the approval notification
+  ansible.builtin.include_role:
+    name: mlowcher61.ai_governance.inventory_api
+    tasks_from: rpc
+  vars:
+    aigov_api_rpc: append_audit_event
+    aigov_api_body: >-
+      {{ {'event': {'event_type': 'notification.approval_' ~ aigov_approval_note.event,
+                    'remediation_action_id': aigov_approval_note.remediation_id,
+                    'source_ref': (tower_job_id | default(awx_job_id) | default('local')) | string,
+                    'details': {'channel': 'servicenow', 'result': aigov_approval_notification.result,
+                                'incident': aigov_approval_notification.incident, 'error': aigov_approval_notification.error}
+                               | combine({'decision': aigov_approval_note.decision} if aigov_approval_note.event == 'decided' else {})}
+                   | combine({'governance_run_id': aigov_approval_note.governance_run_id}
+                             if aigov_approval_note.governance_run_id | default('', true) | length > 0 else {})
+                   | combine({'finding_id': aigov_approval_note.finding_id}
+                             if aigov_approval_note.finding_id | default('', true) | length > 0 else {})} }}

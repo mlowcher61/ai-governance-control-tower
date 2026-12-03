@@ -106,7 +106,10 @@ aigov_aws_templates:
     extra_vars:
       aigov_aws_region: "{{ aigov_aws_region }}"
       aigov_sweep_stale_minutes: 120
+      # Approvals wait 4 hours in automation orchestrator; the sweep expires them only after 5 (V026, RB-07)
+      aigov_sweep_approval_stale_minutes: 300
       aigov_sweep_missing_hours: 24
+      aigov_servicenow_approver_group: "{{ aigov_servicenow_approver_group | default('', true) }}"
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Run Nightly Assessment
@@ -389,6 +392,7 @@ aigov_remediation_templates:
       - "{{ aigov_aws_bootstrap_credential }}"
       - AI Governance - AWS Discovery Role
       - AI Governance - Inventory API (remediator)
+      - AI Governance - ServiceNow
     ask_variables_on_launch: true
     timeout: 300
     extra_vars:
@@ -397,6 +401,9 @@ aigov_remediation_templates:
       aigov_governance_run_id: ""
       aigov_finding_id: ""
       aigov_ai_recommendation: {}
+      # RB-07: the ServiceNow approval incident links the approvers to automation orchestrator
+      aigov_ao_url: "{{ aigov_ao_url | default('', true) }}"
+      aigov_servicenow_approver_group: "{{ aigov_servicenow_approver_group | default('', true) }}"
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Execute Remediation
@@ -428,6 +435,7 @@ aigov_remediation_templates:
     credentials:
       - AI Governance - Inventory API (remediator)
       - AI Governance - Automation Orchestrator
+      - AI Governance - ServiceNow
     ask_variables_on_launch: true
     timeout: 120
     extra_vars:
@@ -437,6 +445,7 @@ aigov_remediation_templates:
       aigov_decision_notes: ""
       aigov_approval_kind: remediation
       aigov_approval_source: manual
+      aigov_servicenow_approver_group: "{{ aigov_servicenow_approver_group | default('', true) }}"
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Verify Remediation

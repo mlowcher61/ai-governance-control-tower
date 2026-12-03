@@ -131,6 +131,24 @@
           source: "{{ aigov_approval_source }}"
           remediation_status: "{{ aigov_api_response.remediation_status }}"
 
+    # RB-07: the approval incident opened by Plan Remediation is resolved with the decision (never changes the decision)
+    - name: Resolve the approval incident in ServiceNow
+      when: aigov_approval_kind == 'remediation'
+      block:
+        - name: Resolve the approval incident
+          ansible.builtin.include_tasks: tasks/notify_approval.yml
+          vars:
+            aigov_approval_note:
+              event: decided
+              remediation_id: "{{ aigov_remediation_id }}"
+              decision: "{{ aigov_rec.decision }}"
+              decided_by: "{{ aigov_rec.decided_by | trim }}"
+              notes: "{{ aigov_rec.notes | default('', true) }}"
+      rescue:
+        - name: Report the notification problem (the decision stands)
+          ansible.builtin.debug:
+            msg: "Approval incident not resolved: {{ ((ansible_failed_result.msg | default('error')) | string)[:300] }}"
+
     - name: Check the artifacts against their contract
       ansible.builtin.assert:
         that: >-

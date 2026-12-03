@@ -24,6 +24,8 @@
     aigov_aws_region: us-west-1
     aigov_events_stack_name: aigov-events
     aigov_sweep_stale_minutes: 120
+    # Remediations waiting for approval are expired only after the AO approval window (4 hours) plus a margin (V026)
+    aigov_sweep_approval_stale_minutes: 300
     aigov_sweep_missing_hours: 24
     aigov_servicenow_assignment_group: ""
   tasks:
@@ -40,10 +42,30 @@
         aigov_api_body:
           stale_minutes: "{{ aigov_sweep_stale_minutes | int }}"
           missing_hours: "{{ aigov_sweep_missing_hours | int }}"
+          approval_stale_minutes: "{{ aigov_sweep_approval_stale_minutes | int }}"
 
     - name: Keep the sweep result
       ansible.builtin.set_fact:
         aigov_sweep: "{{ aigov_api_response }}"
+
+    # RB-07: an approval the sweep expired closes its ServiceNow approval incident (never changes the sweep)
+    - name: Resolve the approval incidents of expired remediations
+      block:
+        - name: Resolve an approval incident
+          ansible.builtin.include_tasks: ../remediation/tasks/notify_approval.yml
+          loop: "{{ aigov_sweep.expired_remediations | default([]) }}"
+          loop_control:
+            loop_var: aigov_expired_id
+          vars:
+            aigov_approval_note:
+              event: decided
+              remediation_id: "{{ aigov_expired_id }}"
+              decision: expired
+              notes: "No decision within {{ aigov_sweep_approval_stale_minutes }} minutes (Reconcile and Sweep)."
+      rescue:
+        - name: Report the notification problem (the sweep stands)
+          ansible.builtin.debug:
+            msg: "Approval incidents not resolved: {{ ((ansible_failed_result.msg | default('error')) | string)[:300] }}"
 
     - name: Capture today's compliance snapshot (one row per UTC day; the last sweep of a day holds its end-of-day state)
       ansible.builtin.include_role:
