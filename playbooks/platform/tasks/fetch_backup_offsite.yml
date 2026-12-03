@@ -5,7 +5,7 @@
 # and it is staged in the volume as offsite-<file>: backups never rotate it away and a restore never takes it as "the
 # newest"; the restore removes it afterwards. Input: aigov_restore_file (default: the newest copy).
 # Sets aigov_restore_staged (the staged file name) and aigov_restore_source_uri.
-- name: Name the staging pod (once)
+- name: Name the staging Job (once)
   ansible.builtin.set_fact:
     aigov_fetch_pod: "governance-db-backup-fetch-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
 
@@ -96,38 +96,57 @@
     - name: Make sure the backup volume exists
       ansible.builtin.include_tasks: backup_volume.yml
 
-    - name: Start a staging pod on the backup volume
+    # A Job, not a bare Pod: a pod the credential creates directly may get another security context (OpenShift SCC) and
+    # cannot write to the volume; a Job's pod runs like the backup and restore Jobs, which write and remove these files
+    - name: Start a staging Job on the backup volume
       kubernetes.core.k8s:
         state: present
-        wait: true
-        wait_condition: {type: Ready, status: "True"}
-        wait_timeout: 300
         definition:
-          apiVersion: v1
-          kind: Pod
+          apiVersion: batch/v1
+          kind: Job
           metadata:
             name: "{{ aigov_fetch_pod }}"
             namespace: "{{ aigov_platform_namespace }}"
             labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-backup-fetch'}) }}"
           spec:
-            restartPolicy: Never
+            backoffLimit: 0
             activeDeadlineSeconds: 900
-            containers:
-              - name: stager
-                image: "{{ aigov_platform_images.postgresql }}"
-                command: [sleep, "900"]
-                resources:
-                  requests: {cpu: 10m, memory: 16Mi}
-                volumeMounts:
-                  - {name: backups, mountPath: /backups}
-            volumes:
-              - name: backups
-                persistentVolumeClaim: {claimName: governance-db-backups}
+            ttlSecondsAfterFinished: 300
+            template:
+              metadata:
+                labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-backup-fetch'}) }}"
+              spec:
+                restartPolicy: Never
+                containers:
+                  - name: stager
+                    image: "{{ aigov_platform_images.postgresql }}"
+                    command: [sleep, "900"]
+                    resources:
+                      requests: {cpu: 10m, memory: 16Mi}
+                    volumeMounts:
+                      - {name: backups, mountPath: /backups}
+                volumes:
+                  - name: backups
+                    persistentVolumeClaim: {claimName: governance-db-backups}
+
+    - name: Wait for the staging pod
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ aigov_platform_namespace }}"
+        label_selectors:
+          - "job-name={{ aigov_fetch_pod }}"
+      register: aigov_fetch_pods
+      until: >-
+        aigov_fetch_pods.resources | length > 0
+        and ((aigov_fetch_pods.resources | first).status.conditions | default([])
+             | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length > 0)
+      retries: 30
+      delay: 10
 
     - name: Stage the copy and its SHA-256 file in the backup volume
       kubernetes.core.k8s_cp:
         namespace: "{{ aigov_platform_namespace }}"
-        pod: "{{ aigov_fetch_pod }}"
+        pod: "{{ (aigov_fetch_pods.resources | first).metadata.name }}"
         local_path: "{{ aigov_fetch_dir.path }}/{{ item }}"
         remote_path: "/backups/{{ item }}"
         state: to_pod
@@ -140,15 +159,17 @@
         aigov_restore_staged: "offsite-{{ aigov_fetch_file }}"
         aigov_restore_source_uri: "s3://{{ aigov_fetch_bucket }}/aigov-db/{{ aigov_fetch_file }}"
   always:
-    # wait: the volume is ReadWriteOnce, so the restore Job can mount it only after this pod is gone
-    - name: Remove the staging pod
+    # Foreground and wait: the volume is ReadWriteOnce, so the restore Job can mount it only after the pod is gone
+    - name: Remove the staging Job and its pod
       kubernetes.core.k8s:
         state: absent
-        kind: Pod
+        api_version: batch/v1
+        kind: Job
         namespace: "{{ aigov_platform_namespace }}"
         name: "{{ aigov_fetch_pod }}"
+        delete_options: {propagationPolicy: Foreground}
         wait: true
-        wait_timeout: 120
+        wait_timeout: 180
       failed_when: false
 
     - name: Remove the local copy
