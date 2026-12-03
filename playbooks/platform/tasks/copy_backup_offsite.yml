@@ -130,12 +130,17 @@
       register: aigov_offsite_readback
       failed_when: false
 
+    # failed_when: false replaces the result's "failed" flag, and the module reports the refusal in its error output
     - name: Check the writer role is write-only
+      vars:
+        aigov_refusal: >-
+          {{ (aigov_offsite_readback.msg | default('')) ~ ' ' ~ (aigov_offsite_readback.module_stderr | default(''))
+             ~ ' ' ~ (aigov_offsite_readback.exception | default('')) }}
       ansible.builtin.assert:
         that:
-          - aigov_offsite_readback.failed | default(false) | bool
-          - (aigov_offsite_readback.msg | default('') | string) is search('403|Forbidden|AccessDenied|Access Denied', ignorecase=true)
-        fail_msg: "The backup writer role could read the copy back: it must be write-only ({{ aigov_offsite_readback.msg | default('') }})."
+          - aigov_offsite_readback.object_info is not defined
+          - aigov_refusal is search('403|Forbidden|AccessDenied|Access Denied', ignorecase=true)
+        fail_msg: "The backup writer role could read the copy back: it must be write-only ({{ aigov_refusal[-300:] }})."
         quiet: true
 
     - name: Report the off-cluster copy
