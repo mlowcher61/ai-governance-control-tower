@@ -22,7 +22,7 @@
 | AIGOV-C06 | Approved model usage | **Exceptions** | AIGOV-MDL-001: 2 pass, 0 fail, 2 unknown, 0 not applicable |
 | AIGOV-C07 | Policy-as-code with change control | **Effective** | 1 policy bundle revision(s) used by 31 evaluation(s): 9f2e8d1 |
 | AIGOV-C08 | Human approval for high-impact changes | **Effective** | 1 decision(s): 1 approved, 0 rejected, 0 expired; 0 pending now |
-| AIGOV-C09 | Remediation with independent verification | **Effective** | 1 executed, 1 verified, 0 not verified; mean time to remediate 41.5 min |
+| AIGOV-C09 | Remediation with independent verification | **Effective** | 1 executed, 1 verified, 0 contained, 0 not verified; mean time to remediate 41.5 min |
 | AIGOV-C10 | Tamper-evident audit logging | **Effective** | 168 chain check(s): 168 intact, 0 broken; 420 audit event(s) in the period |
 | AIGOV-C11 | Continuous monitoring of configuration change | **Exceptions** | 40 change event(s) (9 mapped), 168 sweep(s), mean time to detect 3.2 min |
 | AIGOV-C12 | Usage and cost visibility | **Effective** | 1 day(s) of usage, 20 invocation(s), estimated cost 0.0143 USD |
@@ -211,7 +211,7 @@ Exceptions: none.
 
 ## AIGOV-C09 Remediation with independent verification
 
-- **Result:** Effective - 1 executed, 1 verified, 0 not verified; mean time to remediate 41.5 min
+- **Result:** Effective - 1 executed, 1 verified, 0 contained, 0 not verified; mean time to remediate 41.5 min
 - **Objective:** Every executed remediation is verified by a fresh evaluation, and failures are rolled back or escalated.
 - **Owner:** Cloud security
 - **Evidence produced:** Remediation records, verification evaluations, rollback records
@@ -221,6 +221,7 @@ Exceptions: none.
 | Figure | Value |
 |---|---|
 | awaiting verification | 0 |
+| contained | 0 |
 | executed | 1 |
 | not verified | 0 |
 | verified | 1 |

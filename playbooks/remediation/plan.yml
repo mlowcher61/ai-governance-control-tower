@@ -269,6 +269,10 @@
                  | combine({'action_groups': aigov_classic.disable} if sel == 'bedrock_disable_action_group' else {})
                  | combine({'aliases': aigov_classic.pause} if sel == 'bedrock_pause_agent_alias' else {})
                  | combine({'tags_add': aigov_dry_btags.added} if sel == 'bedrock_apply_governance_tags' else {})
+                 | combine({'containment': true}
+                           | combine({'containment_tags': aigov_ctx | mlowcher61.ai_governance.remediation_governance_tags}
+                                     if 'tags' in sel else {})
+                           if sel | mlowcher61.ai_governance.remediation_is_containment(aigov_ctx) else {})
                  if aigov_authz.route_precheck == 'eligible' and sel in aigov_catalog else {'action': sel} }}
             # true when the action has a check-mode implementation here and it reported the change
             aigov_dry_run_ok: >-

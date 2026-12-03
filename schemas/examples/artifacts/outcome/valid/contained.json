@@ -1,0 +1,1 @@
+{"outcome": "contained", "finding_id": "0ca12b74-45d6-4c6f-856d-c726478ba82c", "remediation_id": "9368225f-0000-4000-8000-000000000025", "remediation_status": "contained", "rollback_offer": "no", "cooldown_until": "", "audit_complete": "yes", "audit_missing": "", "notification": "created", "incident": "INC0011700"}

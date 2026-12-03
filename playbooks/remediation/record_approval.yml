@@ -3,7 +3,8 @@
 #
 # Records a human decision in the inventory (api.record_approval):
 #   kind remediation - on a remediation that awaits approval: approved lets Execute run, rejected re-opens the finding;
-#   kind rollback    - on a failed or verification_failed remediation: approved lets Rollback run.
+#   kind rollback    - on a failed, verification_failed or contained remediation: approved lets Rollback run (for a
+#                      contained one: lifts the containment once its cause is fixed).
 # The database refuses an approval by the agent's registered owner (separation of duties, docs/plan/04 section 8).
 #
 # Two sources:

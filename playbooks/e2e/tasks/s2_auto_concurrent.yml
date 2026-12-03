@@ -1,8 +1,9 @@
 ---
 # Automatic branch + F-12 (two WF-02 runs for the same finding at once) + F-06 (no agent-controlled text in the prompt).
 # quick_helper_bot is tagged development, so REG-001's tag fix needs no approval. Plan jobs run one at a time, so the
-# second plan finds the first remediation active and halts. The automatic run fails verification (quarantine tags do not
-# register an agent), offers a rollback and pauses at its approval; this test cancels it there.
+# second plan finds the first remediation active and halts. The automatic run ends contained (V025): the quarantine tags
+# hold the risk but do not register the agent, so REG-001 still fails; no rollback is offered and nothing waits for a
+# decision.
 - name: Log in to automation orchestrator (automatic branch)
   ansible.builtin.include_tasks: ../../../ao_workflows/tasks/ao_login.yml
 
@@ -103,8 +104,9 @@
   ansible.builtin.set_fact:
     s2_auto_ok: >-
       {{ a.activity_plan.artifacts.route | default('') == 'auto' and a.activity_execute_auto.artifacts.status | default('') == 'succeeded'
-         and a.activity_outcome_auto.artifacts.outcome | default('') == 'verification_failed'
-         and a_status.approval_rollback_auto | default('') == 'waiting' }}
+         and a.activity_outcome_auto.artifacts.outcome | default('') == 'contained'
+         and a.activity_outcome_auto.artifacts.rollback_offer | default('') == 'no'
+         and a_status.approval_rollback_auto | default('skipped') != 'waiting' }}
     # The second plan is refused either by the finding's status (already remediating) or by the database's
     # one-active-remediation rule, depending on timing; both are correct.
     s2_conc_ok: >-
@@ -125,7 +127,7 @@
 - name: Record the automatic branch
   ansible.builtin.include_tasks: s2_record.yml
   vars:
-    s2_case: branch automatic (no approval) -> verification failed -> rollback offered
+    s2_case: branch automatic (no approval) -> contained (quarantine tags hold the risk; no rollback offered)
     s2_ok: "{{ s2_auto_ok }}"
     s2_detail: "{{ s2_auto_detail }}"
     s2_ref: "{{ s2_pair[s2_auto_i | int] }}"

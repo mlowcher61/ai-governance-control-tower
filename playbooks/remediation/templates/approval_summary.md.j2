@@ -32,6 +32,12 @@
 - pause the alias `{{ a.name }}` (version {{ a.versions | join(', ') }}): `{{ a.invocation_state }}` -> `REJECT_INVOCATIONS`; callers of this alias get an error until it is resumed
 {% endfor %}
 
+{% if aigov_planned.containment | default(false) %}
+**Containment, not a fix:** this holds the risk, but the finding's policy will still fail afterwards: it needs the owner
+({{ 'register the agent' if not aigov_ctx.registration else 'fix the cause' }}). Verification will report `contained` and the
+finding stays open; no rollback is offered. Lift the containment later with an approved rollback (runbook RB-06).
+
+{% endif %}
 **Blast radius:** {{ aigov_blast.detail }}
 
 **Rollback:** {{ 'available (the pre-state is recorded)' if aigov_rollback | bool else 'not available' }}

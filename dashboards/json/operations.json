@@ -681,6 +681,11 @@
                         "index": 2,
                         "text": "verification failed"
                       },
+                      "contained": {
+                        "color": "#fbb315",
+                        "index": 13,
+                        "text": "contained"
+                      },
                       "rollback_failed": {
                         "color": "#dc3c3d",
                         "index": 3,
@@ -1185,6 +1190,11 @@
                         "color": "#dc3c3d",
                         "index": 2,
                         "text": "verification failed"
+                      },
+                      "contained": {
+                        "color": "#fbb315",
+                        "index": 13,
+                        "text": "contained"
                       },
                       "rollback_failed": {
                         "color": "#dc3c3d",

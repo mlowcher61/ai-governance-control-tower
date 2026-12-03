@@ -3,7 +3,8 @@
 #
 # One open finding -> fresh reassessment -> AI recommendation (advisory) -> Plan (OPA authorization, dry run,
 # blast radius, OPA route) -> human approval when OPA requires it -> Execute -> independent Verify -> outcome.
-# A failed remediation or verification offers an approval-gated rollback.
+# A failed remediation or verification offers an approval-gated rollback. A containment that is in effect ends
+# contained (V025): the risk is held, the finding stays open for the owner, and no rollback is offered.
 #
 # Safety rules (docs/plan/04 section 2.1):
 #   * Every switch and condition reads deterministic job artifacts (OPA decisions, database results), never the AI.
@@ -274,7 +275,7 @@ nodes:
       retry_policy: {max_retries: 1, initial_interval: 30, max_interval: 60, backoff_coefficient: 2}
 
   - id: activity_outcome
-    name: "Outcome: remediated, failed or verification failed"
+    name: "Outcome: remediated, contained, failed or verification failed"
     type: aap_job_template
     position: {x: 2860, y: 240}
     job_template: AI Governance - Record Remediation Outcome
@@ -392,7 +393,7 @@ nodes:
       retry_policy: {max_retries: 1, initial_interval: 30, max_interval: 60, backoff_coefficient: 2}
 
   - id: activity_outcome_auto
-    name: "Outcome: remediated, failed or verification failed (automatic)"
+    name: "Outcome: remediated, contained, failed or verification failed (automatic)"
     type: aap_job_template
     position: {x: 2600, y: 620}
     job_template: AI Governance - Record Remediation Outcome

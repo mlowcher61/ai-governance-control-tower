@@ -3,7 +3,8 @@
 #
 # Restores the pre-state of a remediation that failed or failed verification, after a HUMAN approved the rollback
 # (api.record_approval kind=rollback). Never automatic: restoring the pre-state may re-introduce the risk.
-#   1. Preconditions (refused, nothing changed): the remediation is failed or verification_failed, a rollback approval
+#   1. Preconditions (refused, nothing changed): the remediation is failed, verification_failed or contained (lifting a
+#      containment once its cause is fixed, V025), a rollback approval
 #      is recorded, and a pre-state exists.
 #   2. Rollback plan (filter remediation_rollback_plan), from the pre-state and what AWS shows now:
 #        nothing   - already at the pre-state;
@@ -63,12 +64,12 @@
           ansible.builtin.assert:
             that:
               - aigov_rem.governance_run_id == aigov_governance_run_id
-              - aigov_rem.status in ['failed', 'verification_failed']
+              - aigov_rem.status in ['failed', 'verification_failed', 'contained']
               - aigov_rem.approvals | selectattr('kind', 'equalto', 'rollback') | selectattr('decision', 'equalto', 'approved') | list | length > 0
               - aigov_rem.pre_state.identity is defined
             fail_msg: >-
               Remediation is {{ aigov_rem.status }} (run {{ aigov_rem.governance_run_id }}); a rollback needs a failed or
-              verification_failed remediation of this run, an approved rollback approval, and a recorded pre-state.
+              verification_failed or contained remediation of this run, an approved rollback approval, and a recorded pre-state.
             quiet: true
 
         - name: Read the finding context

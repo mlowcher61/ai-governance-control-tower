@@ -141,7 +141,9 @@ def _approvals(ev, _control):
 def _remediation(ev, _control):
     executed = (ev.get("remediations") or {}).get("executed") or []
     bad = [r for r in executed if r.get("status") in ("failed", "verification_failed", "rollback_failed", "rolled_back")]
+    # contained (V025): the containment worked as designed; the risk stays open as a finding until the owner acts
     figures = dict(executed=len(executed), verified=sum(1 for r in executed if r.get("status") == "verified"),
+                   contained=sum(1 for r in executed if r.get("status") == "contained"),
                    not_verified=len(bad), awaiting_verification=sum(1 for r in executed if r.get("status") == "succeeded"))
     exceptions = ["%s on %s (%s): %s" % (r.get("action"), r.get("agent"), r.get("policy_id"), str(r.get("status")).replace("_", " "))
                   for r in bad]
@@ -152,8 +154,8 @@ def _remediation(ev, _control):
     else:
         status = "effective"
     mttr = ev.get("mttr") or {}
-    summary = "%d executed, %d verified, %d not verified; mean time to remediate %s min" % (
-        figures["executed"], figures["verified"], figures["not_verified"],
+    summary = "%d executed, %d verified, %d contained, %d not verified; mean time to remediate %s min" % (
+        figures["executed"], figures["verified"], figures["contained"], figures["not_verified"],
         mttr.get("mean_minutes") if mttr.get("mean_minutes") is not None else "-")
     return status, summary, figures, exceptions, []
 

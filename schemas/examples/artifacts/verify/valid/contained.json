@@ -1,0 +1,1 @@
+{"remediation_id": "9368225f-0000-4000-8000-000000000025", "status": "contained", "evaluation_id": "5b0c1f8e-2a8d-4a43-9d55-0b6f3c2b9e25", "target_policy_decision": "fail", "regressions": "0", "simulation_admin_probes": "not_applicable", "agent_status": "READY", "functional_check": "skipped", "containment": "in_effect", "finding_status": "open", "error_summary": ""}

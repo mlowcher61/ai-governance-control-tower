@@ -9,8 +9,9 @@
 #
 # Records how a WF-02 run ended for a finding (api.record_outcome; rejected, failed, verification_failed and rolled_back
 # start the finding's cooldown). aigov_outcome is either one outcome, or "from_remediation": the outcome is derived from
-# the remediation record - failed, verification_failed, escalated (Execute refused: nothing was changed; the remediation
-# is skipped), rolled_back, or escalated (rollback failed). It also publishes rollback_offer: yes when the remediation
+# the remediation record - failed, verification_failed, contained (V025: the risk is held, the policy still fails, the owner
+# must act; no cooldown, no rollback offered), escalated (Execute refused: nothing was changed; the remediation is
+# skipped), rolled_back, or escalated (rollback failed). It also publishes rollback_offer: yes when the remediation
 # failed or failed verification and a pre-state exists, so WF-02 can ask a human whether to roll back.
 #
 # Credentials: "AI Governance - Inventory API (remediator)", "AI Governance - ServiceNow".
@@ -27,10 +28,11 @@
     aigov_outcome: ""
     aigov_reason: ""
     aigov_known_outcomes: [remediated, detect_only, denied, simulated, rejected, expired, failed, verification_failed,
-                           rolled_back, escalated, no_longer_detected, missing_evidence, assessment_error, halted]
+                           rolled_back, escalated, no_longer_detected, missing_evidence, assessment_error, halted, contained]
     aigov_status_outcomes:
       failed: failed
       verification_failed: verification_failed
+      contained: contained
       skipped: escalated
       rolled_back: rolled_back
       rollback_failed: escalated
@@ -39,7 +41,7 @@
       expired: expired
     # ServiceNow: outcomes that need a person, and outcomes that resolve the finding's incident
     aigov_servicenow_open_outcomes: [failed, verification_failed, escalated, rolled_back, rejected, expired, missing_evidence,
-                                     denied, assessment_error, halted]
+                                     denied, assessment_error, halted, contained]
     aigov_servicenow_resolve_outcomes: [remediated, no_longer_detected]
     aigov_servicenow_assignment_group: ""
     aigov_opa_url: http://opa.ai-governance.svc:8181

@@ -110,3 +110,10 @@ def test_manifest_files():
              {"path": "/tmp/p/a.md", "checksum": "a" * 64, "size": "10"}]
     assert manifest_files(found) == [{"name": "a.md", "sha256": "a" * 64, "bytes": 10}, {"name": "z.csv", "sha256": "b" * 64, "bytes": 3}]
     assert manifest_files(None) == []
+
+
+def test_contained_remediation_is_not_an_exception():
+    ev = dict(EVIDENCE, remediations={"executed": [{"status": "verified"}, {"status": "contained", "action": "tags", "agent": "q", "policy_id": "REG"}]})
+    c09 = _by_id(control_results(ev, CATALOG))["C09"]
+    assert c09["status"] == "effective" and c09["exceptions"] == []
+    assert c09["figures"]["contained"] == 1 and "1 contained" in c09["summary"]

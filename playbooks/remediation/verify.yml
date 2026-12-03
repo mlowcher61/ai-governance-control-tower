@@ -203,6 +203,10 @@
                        aigov_opa_probes.json.result, aigov_rem.action_type) }}
                 agent_status: "{{ aigov_input.agent.status | default('unknown', true) }}"
                 functional_check: skipped
+                # V025: is a containment change (quarantine tags, a paused alias) visible on the re-collected agent?
+                containment: >-
+                  {{ aigov_rem.planned_change | default({}, true)
+                     | mlowcher61.ai_governance.remediation_containment_check(aigov_scope_records[0]) }}
               aap_job_id: "{{ (tower_job_id | default(awx_job_id) | default(0)) | int }}"
 
         - name: Keep the verification
@@ -214,7 +218,8 @@
                                          'simulation_admin_probes': aigov_api_response.simulation_admin_probes,
                                          'agent_status': aigov_api_response.agent_status,
                                          'finding_status': aigov_api_response.finding_status,
-                                         'error_summary': '' if aigov_api_response.status == 'verified' else
+                                         'containment': aigov_api_response.containment | default('not_applicable'),
+                                         'error_summary': '' if aigov_api_response.status in ['verified', 'contained'] else
                                            'checks failed: ' ~ ({'target policy': aigov_api_response.target_policy_decision,
                                                                  'regressed': aigov_api_response.regressed_policies | join(', '),
                                                                  'probes': aigov_api_response.simulation_admin_probes,

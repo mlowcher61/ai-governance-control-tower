@@ -314,7 +314,7 @@ nodes:
         max_interval: 60
         backoff_coefficient: 2
   - id: activity_outcome
-    name: 'Outcome: remediated, failed or verification failed'
+    name: 'Outcome: remediated, contained, failed or verification failed'
     type: aap_job_template
     position:
       x: 2860
@@ -451,7 +451,7 @@ nodes:
         max_interval: 60
         backoff_coefficient: 2
   - id: activity_outcome_auto
-    name: 'Outcome: remediated, failed or verification failed (automatic)'
+    name: 'Outcome: remediated, contained, failed or verification failed (automatic)'
     type: aap_job_template
     position:
       x: 2600

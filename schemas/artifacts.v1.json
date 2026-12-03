@@ -529,10 +529,11 @@
         "status": {
           "enum": [
             "verified",
+            "contained",
             "verification_failed",
             "error"
           ],
-          "description": "error: no decision was made (the remediation is unchanged and Verify can run again)."
+          "description": "contained (V025): a containment change (quarantine tags, a paused alias) is in effect and nothing else is wrong, but the finding's policy still fails until the owner acts; no rollback is offered. error: no decision was made (the remediation is unchanged and Verify can run again)."
         },
         "evaluation_id": {
           "type": "string",
@@ -561,6 +562,14 @@
             "failed",
             "skipped"
           ]
+        },
+        "containment": {
+          "enum": [
+            "in_effect",
+            "not_in_effect",
+            "not_applicable"
+          ],
+          "description": "Whether a containment change is visible on the re-collected agent (V025)."
         },
         "finding_status": {
           "type": "string"
@@ -731,7 +740,8 @@
             "no_longer_detected",
             "missing_evidence",
             "assessment_error",
-            "halted"
+            "halted",
+            "contained"
           ]
         },
         "finding_id": {

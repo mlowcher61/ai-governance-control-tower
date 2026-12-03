@@ -212,6 +212,35 @@ def remediation_governance_tags(context):
     return {"aigov:status": "noncompliant", "aigov:finding": str(context.get("finding_id")), "aigov:policy": str(context.get("policy_id"))}
 
 
+TAG_ACTIONS = ("agentcore_apply_governance_tags", "bedrock_apply_governance_tags")
+
+
+def remediation_is_containment(action_type, context=None):
+    """True when the action contains the risk but cannot make the finding's policy pass: quarantine tags (governance tags
+    on an UNREGISTERED agent - the registry values that would fix TAG-001 do not exist) and pausing a Bedrock agent alias.
+    Verify then reports contained instead of verification_failed (V025)."""
+    if action_type == "bedrock_pause_agent_alias":
+        return True
+    return action_type in TAG_ACTIONS and not (context or {}).get("registration")
+
+
+def remediation_containment_check(planned_change, record):
+    """in_effect / not_in_effect / not_applicable: whether a containment change is visible on a fresh re-collection
+    (the planned tags with their values; the planned aliases paused)."""
+    planned_change = planned_change or {}
+    if not planned_change.get("containment"):
+        return "not_applicable"
+    record = record or {}
+    tags = record.get("tags") or {}
+    # the full set of quarantine tags (tags_add lists only those the dry run found missing)
+    wanted = planned_change.get("containment_tags") or planned_change.get("tags_add") or {}
+    tags_ok = all(tags.get(k) == v for k, v in wanted.items())
+    aliases = dict((a.get("id"), a.get("invocation_state")) for a in (record.get("attributes") or {}).get("aliases") or [])
+    paused_ok = all(aliases.get(a.get("id")) == "REJECT_INVOCATIONS" for a in planned_change.get("aliases") or [])
+    planned_something = bool(wanted) or bool(planned_change.get("aliases"))
+    return "in_effect" if planned_something and tags_ok and paused_ok else "not_in_effect"
+
+
 MANAGED_TYPES = ("aws_managed", "customer_managed")
 
 
@@ -378,4 +407,6 @@ class FilterModule:
                 "remediation_simulation_checks": remediation_simulation_checks,
                 "remediation_rollback_plan": remediation_rollback_plan,
                 "remediation_classic_targets": remediation_classic_targets,
-                "remediation_classic_state": remediation_classic_state}
+                "remediation_classic_state": remediation_classic_state,
+                "remediation_is_containment": remediation_is_containment,
+                "remediation_containment_check": remediation_containment_check}
