@@ -55,8 +55,10 @@ and (optionally) remediation.
 5. Evidence: set `aigov_evidence_lock_mode` and `aigov_evidence_retention_days` in `customer.yml` (production:
    `COMPLIANCE`, 2555 days), run `configure_aap.yml`, then launch **Deploy Evidence Bucket**. `COMPLIANCE` cannot be
    undone or shortened, by anyone, for objects already written.
-6. Launch **Run Nightly Assessment**, then register the agents (step 4 above).
-7. Remediation stays off until RB-01.
+6. Database backups off the cluster: launch **Deploy Backup Bucket**, set `aigov_db_backup_offsite: true` in
+   `customer.yml` and run `configure_aap.yml` (RB-11).
+7. Launch **Run Nightly Assessment**, then register the agents (step 4 above).
+8. Remediation stays off until RB-01.
 
 ## Verification
 
@@ -74,6 +76,8 @@ and (optionally) remediation.
   until its agents are deleted in AWS (then discovery marks them missing).
 - For an account: delete the stacks `aigov-events`, `aigov-events-iam-forwarder` (us-east-1) and
   `aigov-governance-roles` in CloudFormation. The evidence bucket keeps its locked objects until their retention ends.
+  Delete `aigov-db-backups` only after moving the database to the new account's bucket: the bucket itself is kept
+  (empty it and delete it by hand when its copies are no longer needed).
 
 ## Audit evidence
 

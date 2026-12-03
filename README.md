@@ -250,6 +250,11 @@ The configuration-as-code entry points are:
 17. **Value and ROI (optional):** put your baseline figures in `aigov_roi_assumptions` in `customer.yml` (keys in
     [`roi/assumptions.yml`](roi/assumptions.yml)), re-run `configure_aap.yml`, then run **AI Governance - Load ROI Assumptions**. The
     **Value and ROI** dashboard and the weekly Posture Report show the resulting estimates with every input listed.
+18. **Database backups off the cluster (recommended):** **AI Governance - Back Up Governance Database** runs daily
+    and keeps the newest 5 backups in the cluster. To survive losing the cluster, run **AI Governance - Deploy Backup
+    Bucket**, then set `aigov_db_backup_offsite: true` in `customer.yml` and re-run `configure_aap.yml`: each backup is
+    then also copied to S3 by a write-only role (kept `aigov_db_backup_offsite_retention_days`, default 5). See
+    [RB-11](docs/runbooks/RB-11-database-backup-and-restore.md), including how to restore from the copy.
 
 Credentials are entered into AAP (or pulled from your secret manager). **No secrets are ever stored in this repository.**
 

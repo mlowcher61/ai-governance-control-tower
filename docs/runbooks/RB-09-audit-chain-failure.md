@@ -23,9 +23,12 @@ incident.**
 
 1. **Record the facts**: the failed Reconcile and Sweep job ID, the broken event ID and the reason.
 2. **Preserve the evidence now.** Launch **Back Up Governance Database**. The backup captures the database as it is,
-   including the altered row; note its file name and SHA-256 from the job artifacts. Each new backup deletes the
-   oldest beyond `aigov_db_backup_keep` (14): copy the backups off the cluster now, or raise `aigov_db_backup_keep`
-   in `customer.yml` (then `configure_aap.yml`), before more backups run and remove the last intact one.
+   including the altered row; note its file name and SHA-256 from the job artifacts. Backups reach back about 5 days:
+   the cluster keeps the newest `aigov_db_backup_keep` (5) and S3 deletes the off-cluster copies after
+   `aigov_db_backup_offsite_retention_days` (5). The daily backup verifies the whole chain, so a break is normally
+   found within a day, while the last intact backup is still there; step 3 pauses the schedules so no further backup
+   rotates it away. If the investigation may outlast the S3 retention, an AWS administrator copies the copies it needs
+   out of `aigov-db/` in the backup bucket (the lifecycle rule deletes only that prefix).
 3. **Freeze changes, keep detection running:**
    - **stop remediation** (RB-02: publish `aigov_policy_profile: default`), so nothing is changed in AWS while the
      audit trail is in doubt;
