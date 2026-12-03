@@ -120,6 +120,8 @@ aigov_aws_templates:
       # Approvals wait 4 hours in automation orchestrator; the sweep expires them only after 5 (V026, RB-07)
       aigov_sweep_approval_stale_minutes: 300
       aigov_sweep_missing_hours: 24
+      # RB-08: alert when the oldest change event has waited longer than this (the activation is not reading the queue)
+      aigov_sweep_event_backlog_minutes: 10
       aigov_servicenow_approver_group: "{{ aigov_servicenow_approver_group | default('', true) }}"
       aigov_servicenow_security_group: "{{ aigov_servicenow_security_group | default('', true) }}"
     <<: *aigov_jt_defaults

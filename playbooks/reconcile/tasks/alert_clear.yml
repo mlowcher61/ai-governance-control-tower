@@ -1,0 +1,36 @@
+---
+# Resolve the open ServiceNow incident of an alert kind whose condition has cleared (runbook RB-08), and audit the
+# resolution. Nothing happens when no incident is open. Never fails.
+# Inputs: aigov_alert_key, aigov_alert_text (the resolution note).
+- name: "Resolve the cleared alert in ServiceNow - {{ aigov_alert_key }}"
+  when: lookup('ansible.builtin.env', 'SN_HOST') | length > 0
+  block:
+    - name: "Find the open incident - {{ aigov_alert_key }}"
+      servicenow.itsm.incident_info:
+        sysparm_query: "correlation_id=aigov-{{ aigov_alert_key }}^active=true"
+      register: aigov_alert_open
+
+    - name: "Resolve the incident - {{ aigov_alert_key }}"
+      when: aigov_alert_open.records | length > 0
+      servicenow.itsm.incident:
+        number: "{{ aigov_alert_open.records[0].number }}"
+        state: resolved
+        close_code: Solved (Permanently)
+        close_notes: "{{ aigov_alert_text }}"
+
+    - name: "Audit the resolution - {{ aigov_alert_key }}"
+      when: aigov_alert_open.records | length > 0
+      ansible.builtin.include_role:
+        name: mlowcher61.ai_governance.inventory_api
+        tasks_from: rpc
+      vars:
+        aigov_api_rpc: append_audit_event
+        aigov_api_body:
+          event:
+            event_type: "reconcile.alert_{{ aigov_alert_key | replace('-', '_') }}_cleared"
+            source_ref: "{{ tower_job_id | default(awx_job_id) | default('local') | string }}"
+            details: {incident: "{{ aigov_alert_open.records[0].number }}", note: "{{ aigov_alert_text }}"}
+  rescue:
+    - name: "Report the ServiceNow problem - {{ aigov_alert_key }}"
+      ansible.builtin.debug:
+        msg: "ServiceNow could not be updated for {{ aigov_alert_key }}: {{ ((ansible_failed_result.msg | default('error')) | string)[:300] }}"

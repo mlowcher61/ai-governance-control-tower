@@ -915,6 +915,8 @@
         "drift_attributed",
         "drift_unattributed",
         "dead_letters",
+        "event_backlog_minutes",
+        "cloudtrail_logging",
         "snapshot_day",
         "snapshot_agents",
         "snapshot_compliant"
@@ -950,6 +952,14 @@
         },
         "dead_letters": {
           "$ref": "#/$defs/count"
+        },
+        "event_backlog_minutes": {
+          "$ref": "#/$defs/count",
+          "description": "Minutes the oldest change event has waited in the queue (CloudWatch ApproximateAgeOfOldestMessage, latest data point; 0 when idle) - runbook RB-08"
+        },
+        "cloudtrail_logging": {
+          "type": "boolean",
+          "description": "A CloudTrail trail logs the management events change detection needs (multi-Region, or agent Region with global service events) - runbook RB-08"
         },
         "snapshot_day": {
           "type": "string",

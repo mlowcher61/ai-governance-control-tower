@@ -12,8 +12,13 @@
 # and records the dead-letter count for the Operations dashboard (api.record_dead_letters, task T3.06).
 # The job also checks the change-event dead-letter queue. A broken audit chain or dead letters open (or update) a
 # ServiceNow incident; a broken chain also fails the job so it shows in AAP.
+# A silent event pipeline raises no dead letters, so the sweep also checks (runbook RB-08) how long the oldest change
+# event has waited in the queue (CloudWatch; more than aigov_sweep_event_backlog_minutes means the Event-Driven
+# Ansible activation is not reading it) and that a CloudTrail trail still logs the events change detection needs. Each
+# opens (or updates) a ServiceNow incident, which the sweep resolves once the condition has cleared.
 #
-# Credentials: "AI Governance - Inventory API (remediator)", the AWS bootstrap credential, "AI Governance - ServiceNow".
+# Credentials: "AI Governance - Inventory API (remediator)", the AWS bootstrap credential (CloudFormation, SQS,
+# CloudWatch and CloudTrail reads), "AI Governance - ServiceNow".
 # Artifacts: schemas/artifacts.v1.json#/$defs/reconcile.
 - name: AI Governance - reconcile and sweep
   hosts: localhost
@@ -27,6 +32,8 @@
     # Remediations waiting for approval are expired only after the AO approval window (4 hours) plus a margin (V026)
     aigov_sweep_approval_stale_minutes: 300
     aigov_sweep_missing_hours: 24
+    # RB-08: alert when the oldest change event has waited longer than this in the queue
+    aigov_sweep_event_backlog_minutes: 10
     aigov_servicenow_assignment_group: ""
     # The broken-audit-chain alert goes to the security team (runbook RB-09); empty = the assignment group
     aigov_servicenow_security_group: ""
@@ -127,6 +134,41 @@
             source_ref: "{{ tower_job_id | default(awx_job_id) | default('local') | string }}"
             details: {count: "{{ aigov_dead_letters | int }}", queue: "{{ aigov_dlq_name }}"}
 
+    # RB-08: a stopped activation or CloudTrail raises no dead letters. The age of the oldest message comes from
+    # CloudWatch: reading the queue itself would count as a receive and push events towards the dead-letter queue.
+    - name: Fix the time window of the queue check (last 15 minutes)
+      ansible.builtin.set_fact:
+        aigov_backlog_end: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now().timestamp() | int, utc=true) }}"
+        aigov_backlog_start: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime((now().timestamp() | int) - 900, utc=true) }}"
+        aigov_events_queue_name: >-
+          {{ (aigov_events_stack.cloudformation[aigov_events_stack_name].stack_outputs.QueueUrl | default('') | regex_replace('^.*/', ''))
+             or 'aigov-change-events' }}
+
+    - name: Read how long the oldest change event has waited
+      when: aigov_events_stack.cloudformation[aigov_events_stack_name] is defined
+      mlowcher61.ai_governance.cloudwatch_metric_data_info:
+        region: "{{ aigov_aws_region }}"
+        queries:
+          - id: backlog
+            namespace: AWS/SQS
+            metric_name: ApproximateAgeOfOldestMessage
+            dimensions: {QueueName: "{{ aigov_events_queue_name }}"}
+            stat: Maximum
+            period: 60
+        start_time: "{{ aigov_backlog_start }}"
+        end_time: "{{ aigov_backlog_end }}"
+      register: aigov_backlog
+
+    # The latest data point, not the window's maximum: after a restart the queue drains and the alert clears. No data
+    # point means an idle queue (SQS publishes metrics only for active queues), so nothing is waiting.
+    - name: Keep the age of the oldest waiting change event
+      ansible.builtin.set_fact:
+        aigov_backlog_seconds: >-
+          {{ ((aigov_backlog.results | default([]) | first | default({})).data_values | default([]) | last | default(0)) | int }}
+
+    - name: Check CloudTrail
+      ansible.builtin.include_tasks: ../aws/tasks/cloudtrail_status.yml
+
     - name: Alert on a broken audit chain
       when: aigov_sweep.chain.status == 'broken'
       ansible.builtin.include_tasks: tasks/alert.yml
@@ -149,6 +191,53 @@
           The queue {{ aigov_dlq_name }} holds {{ aigov_dead_letters }} change event(s) that failed 5 times. Inspect
           them with AI Governance - Capture Change Events and the EDA activation log.
 
+    - name: Alert on change events waiting in the queue
+      when: aigov_backlog_seconds | int > (aigov_sweep_event_backlog_minutes | int) * 60
+      ansible.builtin.include_tasks: tasks/alert.yml
+      vars:
+        aigov_alert_key: event-backlog
+        aigov_alert_title: "AI governance: change events have waited {{ (aigov_backlog_seconds | int / 60) | int }} minutes unprocessed"
+        aigov_alert_text: >-
+          The oldest change event in the queue {{ aigov_events_queue_name }} has waited
+          {{ (aigov_backlog_seconds | int / 60) | int }} minutes: the Event-Driven Ansible activation "AI Governance - AWS
+          Change Events" is not reading the queue, so AI agent changes are not being assessed. The queue keeps events 4
+          days. Follow runbook RB-08 (docs/runbooks/RB-08-event-pipeline-degraded.md). This incident is resolved
+          automatically once the queue drains.
+
+    - name: Resolve the queue alert once events flow again
+      when:
+        - aigov_backlog is not skipped
+        - aigov_backlog_seconds | int <= (aigov_sweep_event_backlog_minutes | int) * 60
+      ansible.builtin.include_tasks: tasks/alert_clear.yml
+      vars:
+        aigov_alert_key: event-backlog
+        aigov_alert_text: >-
+          Change events are being processed again: the oldest waiting event is {{ (aigov_backlog_seconds | int / 60) | int }}
+          minutes old (limit {{ aigov_sweep_event_backlog_minutes }}). Resolved by Reconcile and Sweep. Run the nightly
+          assessment if the outage lasted longer than 4 days (runbook RB-08).
+
+    - name: Alert when CloudTrail no longer logs the events change detection needs
+      when: not aigov_cloudtrail_ok | bool
+      ansible.builtin.include_tasks: tasks/alert.yml
+      vars:
+        aigov_alert_key: cloudtrail
+        aigov_alert_title: "AI governance: no CloudTrail trail is logging the events change detection needs"
+        aigov_alert_text: >-
+          EventBridge receives AWS API call events only while a CloudTrail trail logs management events for
+          {{ aigov_aws_region }} and IAM (a multi-Region trail). Logging trails: {{ aigov_cloudtrail_logging | join(', ') or 'none' }};
+          all trails: {{ aigov_cloudtrail_trails | join(', ') or 'none' }}. AI agent changes are not detected until a
+          trail logs again; the nightly assessment still runs. Follow runbook RB-08. This incident is resolved
+          automatically once a trail logs again.
+
+    - name: Resolve the CloudTrail alert once a trail logs again
+      when: aigov_cloudtrail_ok | bool
+      ansible.builtin.include_tasks: tasks/alert_clear.yml
+      vars:
+        aigov_alert_key: cloudtrail
+        aigov_alert_text: >-
+          CloudTrail logs the events change detection needs again ({{ aigov_cloudtrail_logging | join(', ') }}). Resolved
+          by Reconcile and Sweep. Run the nightly assessment to catch up on changes made while it was off (runbook RB-08).
+
     - name: Build the artifacts
       ansible.builtin.set_fact:
         aigov_out: >-
@@ -161,6 +250,8 @@
               'drift_attributed': aigov_sweep.drift | selectattr('attributed') | list | length,
               'drift_unattributed': aigov_sweep.drift | rejectattr('attributed') | list | length,
               'dead_letters': aigov_dead_letters | int,
+              'event_backlog_minutes': (aigov_backlog_seconds | int / 60) | int,
+              'cloudtrail_logging': aigov_cloudtrail_ok | bool,
               'snapshot_day': aigov_snapshot.day | string,
               'snapshot_agents': aigov_snapshot.agents | int,
               'snapshot_compliant': aigov_snapshot.compliant | int} }}
