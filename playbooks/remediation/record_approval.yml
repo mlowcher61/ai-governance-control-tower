@@ -147,8 +147,8 @@
         - name: Keep the remediation's finding and run
           ansible.builtin.set_fact:
             aigov_rem_ids:
-              finding_id: "{{ aigov_rem_ids.finding_id }}"
-              governance_run_id: "{{ aigov_rem_ids.governance_run_id }}"
+              finding_id: "{{ aigov_api_response.finding_id | default('', true) }}"
+              governance_run_id: "{{ aigov_api_response.governance_run_id | default('', true) }}"
 
         - name: Resolve the approval incident
           ansible.builtin.include_tasks: tasks/notify_approval.yml
