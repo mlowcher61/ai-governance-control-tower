@@ -1,0 +1,15 @@
+# Runbook walkthrough record (T3.11 acceptance)
+
+The roadmap asks for each runbook to be walked through by a second engineer before it is accepted. This is the
+record of that walkthrough: reviewer, date, verdict, and the changes made as a result. Earlier checks (a desk
+walkthrough against the code, live drills of the safe steps) are in the progress log under T3.11.
+
+**Reviewer:** the solution architect (repository owner). **Date:** 2026-12-01. **Format:** each runbook was presented in
+condensed form with the points that need a judgment; the reviewer accepted it or asked for changes, which were made
+before moving on.
+
+| Runbook | Verdict | Points decided | Changes |
+|---|---|---|---|
+| RB-02 Emergency stop | Accepted | Time to stop about 3 minutes (Publish tests the policies first): acceptable, no skip-the-tests switch. Step 2 (cancel running jobs) kept. Execute refusing an already-approved remediation stays "Not run" (needs a real approval) | None |
+| RB-01 Enable remediation | Accepted | `production` keeps no automatic actions (even governance tags need approval). The one-week dry run stays the recommendation. No `CODEOWNERS` file for now (recommendation only). The `production` profile proven live during the walkthrough | Dry-run table: live proof of `production` added (jobs 1669, 1671, 1673) |
+| RB-05 Remediation failed | Accepted | The manual rollback path outside WF-02 stays (decision recorded as `manual`, launched by Break Glass). `manual_required` steps are left to "a person with IAM rights" (no team named) | Verification points to Agent Detail → Remediations and Operations → Failed remediations for the final status (Audit Explorer shows the run's events, not a status) |

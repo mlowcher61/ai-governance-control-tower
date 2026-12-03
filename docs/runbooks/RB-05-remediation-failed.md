@@ -46,7 +46,7 @@ ServiceNow incident, and the *Audit Explorer* dashboard.
 
      The approver must be a person other than the agent owner. Then a member of the AAP team *AI Governance - Break
      Glass* launches **Rollback Remediation** (survey: governance run ID, remediation ID). Rollback needs the
-     remediation in `failed` or `verification_failed`; a cancelled run is `executing` until Reconcile and Sweep marks
+     remediation in `failed`, `verification_failed` or `contained` (lifting a containment, RB-06); a cancelled run is `executing` until Reconcile and Sweep marks
      it `failed` (2 hours). With AAP's policy-as-code guard enforced (T2.11), the launch is also refused while
      remediation is disabled (RB-02).
    - **Fix forward**: leave the change, fix the cause (for example add the tag), and let the next assessment open or
@@ -61,7 +61,8 @@ ServiceNow incident, and the *Audit Explorer* dashboard.
 
 ## Verification
 
-- The remediation's final status (`rolled_back`, or `failed` when you fixed forward) in *Audit Explorer*.
+- The remediation's final status (`rolled_back`, or `failed` when you fixed forward) in **Agent Detail → Remediations**
+  or **Operations → Failed remediations**; the run's events in *Audit Explorer* (audit timeline of the run).
 - **Reassess Agent** (`aigov_finding_id`, `aigov_governance_run_id`) re-collects the agent read-only and reports
   whether the finding's policy now passes.
 - The ServiceNow incident shows the outcome.

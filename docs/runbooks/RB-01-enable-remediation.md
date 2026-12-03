@@ -81,4 +81,5 @@ which asks OPA again before changing anything.
 |---|---|---|
 | Plan preview with the demo profile (route `approval`, nothing recorded) | mk6hb, job 1230 | Passed |
 | Publish through the generic profile path (`demo`), read back from the live OPA | mk6hb, job 1266 | Passed |
-| The `production` overlay | Contract tests (replaces every setting; runs nothing automatically); not published on the demo cluster | Passed (tests) |
+| The `production` overlay | Contract tests (replaces every setting; runs nothing automatically) | Passed |
+| Publish `production` live; a Plan preview of a governance-tags fix (automatic under `demo`) routes to `approval` with "action is not on the auto-remediation list"; publish `demo` back | mk6hb, jobs 1669, 1671, 1673 (walkthrough) | Passed |
