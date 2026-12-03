@@ -78,4 +78,5 @@ approval decision, and the ServiceNow incident.
 |---|---|---|
 | `verification_failed` then rollback approval and `rolled_back` (before V025, with quarantine tags) | mk6hb T2.08 (jobs 338-346) | Passed |
 | `contained`: the decision rules (in effect, not in effect, regression, not a containment), the outcome, lifting by an approved rollback, audit completeness | SQL tests `test_v025_contained_outcome.sql`; filter unit tests | Passed |
+| `contained` live: automatic quarantine tags on `quick_helper_bot` -> Verify `contained` -> outcome `contained`, rollback approval skipped | Stage 2 Automated Test, job 2181 (13 of 13) | Passed |
 | Verified IAM fix after the propagation wait | mk6hb T2.07 (job 327) | Passed |
