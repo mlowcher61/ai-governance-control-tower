@@ -58,3 +58,5 @@ events of the decision (`approval.decided`), of the approval incident (`notifica
 |---|---|---|
 | Expired approval treated as rejection, recorded `expired` | Stage 2 F-08 (`6156f6bd`, real 1-hour window) | Passed |
 | Restart through Trigger Remediation Workflows (skips findings in cooldown or with an active remediation) | T3.03 (jobs 938-954) | Passed |
+| ServiceNow approval incident opened with the plan (INC0011678), decision taken in AO by a person, incident resolved with the decision and the approver's note; then Execute, Verify, outcome `remediated` | mk6hb walkthrough: Trigger 2294, Plan 2298, Record Approval Decision 2299, Execute 2301, Verify 2302, Outcome 2303 | Passed |
+| Sweep keeps approvals inside the 4-hour window and expires them after 5 hours; stuck executions still after 2 | SQL tests `test_v026_approval_stale_threshold.sql` | Passed |
