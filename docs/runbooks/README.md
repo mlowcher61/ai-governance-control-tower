@@ -32,7 +32,9 @@ describes the system **as built** and follows the same template:
 - **Dashboards** are in Grafana, folder *AI Governance* (Executive Overview, Operations, Audit Explorer, Agent
   Detail, Inventory and Findings, Value and ROI). The Grafana URL is printed by *Deploy Platform Services*.
 - **Approvals** are given in automation orchestrator (AO), in the WF-02 execution waiting for a decision. An approval
-  expires after 1 hour and is then treated as a rejection (recorded as `expired`). Who may approve is set in
+  expires after **4 hours** and is then treated as a rejection (recorded as `expired`). When ServiceNow is configured,
+  each approval request also opens a ServiceNow incident for the approver group, resolved when the decision is
+  recorded (RB-07). Who may approve is set in
   `ao_workflows/config/approvers.yml` (AAP user names); each approver must have signed in to AO once before **Apply AO
   Workflows** runs, otherwise any authorized AO user can approve.
 - **Finding IDs** (needed by several jobs) are in the ServiceNow incident (correlation ID `aigov-finding-<ID>`), in the

@@ -18,7 +18,7 @@ None. An AAP user who may launch **Publish Governance Policies** can do it.
    - **Execute Remediation asks OPA again before changing anything** and refuses a remediation that was approved
      earlier (the remediation is marked `skipped`, error phase `precheck`). Once AAP's policy-as-code guard is enforced
      (T2.11, not yet in the demo), AAP refuses the launch itself; the remediation then stays `approved` until Reconcile
-     and Sweep marks it `skipped` after 2 hours;
+     and Sweep marks it `skipped` after 2 hours (`aigov_sweep_stale_minutes`);
    - detection, findings, reports and dashboards keep working.
 2. **Stop jobs that are running now** (only if one is changing AWS at this moment). In AAP, **Automation Execution →
    Jobs**, filter on *Execute Remediation* and *Rollback Remediation*, and cancel the running ones. Then follow RB-05
@@ -33,7 +33,7 @@ None. An AAP user who may launch **Publish Governance Policies** can do it.
    and are processed when the activation is enabled again. With remediation off (step 1), leaving the activation on is
    safe: change events still update findings.
 4. **Optional: clear pending approvals.** In AO, reject the WF-02 approvals that are waiting (or let them expire after
-   1 hour). Execute would refuse them anyway after step 1.
+   4 hours). Execute would refuse them anyway after step 1.
 
 ## Verification
 

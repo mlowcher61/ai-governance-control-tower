@@ -31,8 +31,8 @@ ServiceNow incident, and the *Audit Explorer* dashboard.
    `aigov_report_governance_run_ids: [<governance run ID>]`; the Remediation Evidence Record contains the pre-state,
    the post-state and the run's audit trail with its hash-chain proof (stored in the evidence bucket).
 3. **Decide with the agent owner** (named in the approval summary):
-   - **Roll back** (restore the pre-state): approve the **rollback** in the same WF-02 execution in AO, within the
-     hour. WF-02 then runs **Rollback Remediation** and verifies the result. Outside WF-02 (the approval expired, or a
+   - **Roll back** (restore the pre-state): approve the **rollback** in the same WF-02 execution in AO, within
+     4 hours. WF-02 then runs **Rollback Remediation** and verifies the result. Outside WF-02 (the approval expired, or a
      run started by hand), the approver's decision is recorded with **Record Approval Decision**:
 
      ```yaml
