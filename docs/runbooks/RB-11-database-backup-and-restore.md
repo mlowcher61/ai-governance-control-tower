@@ -41,6 +41,13 @@ live database (they are not in the archive, so they are copied), the audit chain
 the schema has migrations. It reports `restore_result: verified` with what the backup contains (audit events, the last
 audit event and its time, schema version next to the live one, agents, findings), or refuses the backup.
 
+## Steps: keep a read-only copy for an investigation (forensic)
+
+For an audit-chain investigation (RB-09): `aigov_restore_mode: forensic` with the backup to inspect. The copy
+`aigov_forensic_<time>` is kept, read-only, with no access for the Inventory API or Grafana; a broken chain is reported,
+not refused; making the copy is audited (`db.forensic_copy`) in the live trail. Drop it by hand when the investigation
+is closed.
+
 ## Steps: recover the live database (replace)
 
 Use this only when the live database is lost or damaged, with the incident lead's agreement.

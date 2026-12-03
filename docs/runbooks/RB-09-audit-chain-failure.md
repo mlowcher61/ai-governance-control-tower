@@ -11,6 +11,8 @@ incident.**
   `audit.chain_broken` event. The hourly check covers the events written since its last intact check.
 - **Back Up Governance Database** (daily) fails with `the audit hash chain is broken at event <ID>`: it verifies the
   **whole** chain, so it also catches a change to an older row the hourly check no longer re-reads.
+- Both raise **one** ServiceNow incident (correlation `aigov-audit-chain`) for the **security group**
+  (`aigov_servicenow_security_group` in `customer.yml`; default the assignment group).
 
 ## Preconditions
 
@@ -24,13 +26,18 @@ incident.**
    including the altered row; note its file name and SHA-256 from the job artifacts. Each new backup deletes the
    oldest beyond `aigov_db_backup_keep` (14): copy the backups off the cluster now, or raise `aigov_db_backup_keep`
    in `customer.yml` (then `configure_aap.yml`), before more backups run and remove the last intact one.
-3. **Freeze writes**, so nothing else changes while you investigate:
-   - set `aigov_schedules_enabled: false` in `customer.yml` and run `configure_aap.yml` (or disable the schedules in
-     **Automation Execution → Schedules**);
-   - disable the rulebook activation *AI Governance - AWS Change Events*;
-   - **revoke every Inventory API token**: launch **Deploy Platform Services** with
-     `aigov_rotate_api_jwt_secret: true`. Do **not** run Issue API Tokens yet. All jobs that write through the API now
-     fail; Grafana keeps reading (it uses its own read-only database role), so the dashboards stay available.
+3. **Freeze changes, keep detection running:**
+   - **stop remediation** (RB-02: publish `aigov_policy_profile: default`), so nothing is changed in AWS while the
+     audit trail is in doubt;
+   - **pause the schedules**: set `aigov_schedules_enabled: false` in `customer.yml` and run `configure_aap.yml` (or
+     disable them in **Automation Execution → Schedules**). This also stops the daily backup from rotating away the
+     last intact backup, and the hourly sweep from repeating the alert;
+   - **leave the change-event activation running**: AI agent changes are still detected and assessed (WF-03), so the
+     governance picture stays current. The nightly full assessment is paused with the schedules until step 7;
+   - **only if the Inventory API credentials themselves may be compromised** (for example the break was made through
+     the API): revoke every token as well (**Deploy Platform Services** with `aigov_rotate_api_jwt_secret: true`) and
+     do not run Issue API Tokens until step 7. That stops all governance jobs, detection included; Grafana keeps
+     reading.
 4. **Find the last intact backup.** Launch **Restore Governance Database** (drill) for the newest backups in turn:
 
    ```yaml
@@ -42,16 +49,33 @@ incident.**
    newest intact backup whose `last_audit_id` is at or after the broken event holds the original row.
 5. **Investigate** with the database administrator: who had database superuser or pod access around the time of the
    broken event (OpenShift audit log: `oc exec` or `oc rsh` into `governance-db`; PostgreSQL logs). To compare rows,
-   restore the intact backup into a separate database by hand (`pg_restore` in the database pod) and compare the
-   broken event with the original.
+   launch **Restore Governance Database** with `aigov_restore_mode: forensic` and the intact backup (and, if useful,
+   the evidence backup from step 2):
+
+   ```yaml
+   aigov_restore_mode: forensic
+   aigov_restore_file: aigov-20261130T013000Z.dump
+   ```
+
+   It keeps a **read-only** copy, `aigov_forensic_<time>` (artifact `forensic_database`), that only the database
+   administrator can reach; making the copy is itself audited (`db.forensic_copy`). Compare the broken event with the
+   original, for example:
+
+   ```bash
+   oc -n ai-governance exec -it governance-db-0 -- psql -d aigov -c "SELECT * FROM aigov.audit_events WHERE id = <ID>"
+   oc -n ai-governance exec -it governance-db-0 -- psql -d aigov_forensic_<time> -c "SELECT * FROM aigov.audit_events WHERE id = <ID>"
+   ```
+
+   Drop the forensic copy only when the incident is closed (`DROP DATABASE "aigov_forensic_<time>"`).
 6. **Recover**, as decided by the incident lead and the governance owner:
-   - **restore the last intact backup** (RB-11, `replace`, steps 1 to 3 only; the tokens are still revoked, so do
-     step 7 below before RB-11's step 4). The current database is kept as `aigov_replaced_<time>` for the
+   - **restore the last intact backup** (RB-11, `replace`, steps 1 to 3; if you revoked the tokens, do step 7 below
+     before RB-11's step 4). The current database is kept as `aigov_replaced_<time>` for the
      investigation; events written after the backup stay there and are accounted for in the incident record (the AAP
      job history shows what ran in that window);
    - continuing on the broken chain is not an option: Reconcile and Sweep keeps reporting the break.
-7. **Resume**: launch **Issue API Tokens** first, then (after a restore) **Apply Database Migrations**; enable the
-   activation and the schedules again, and launch **Reconcile and Sweep** and **Run Nightly Assessment**.
+7. **Resume**: if you revoked the tokens, launch **Issue API Tokens** first; after a restore, **Apply Database
+   Migrations**; enable the schedules again, publish the remediation profile that should be live (RB-01), and launch
+   **Reconcile and Sweep** and **Run Nightly Assessment**.
 
 ## Verification
 
@@ -73,4 +97,5 @@ files with their SHA-256, the drill results, the kept `aigov_replaced_<time>` da
 |---|---|---|
 | A changed audit row is detected (F-19) | SQL tests (`database/tests`); not done on the live database by policy | Passed |
 | A backup with a broken chain is refused by the drill; the backup's full check reports the broken event | Local PostgreSQL 16 (T3.11) | Passed |
+| Forensic copy of an intact and of a broken backup: kept, read-only, no CONNECT for the API role, audited `db.forensic_copy` | Local PostgreSQL 16 (walkthrough) | Passed |
 | Token revocation (`aigov_rotate_api_jwt_secret`): an API job gets HTTP 401; Issue API Tokens; the job works again | mk6hb, jobs 1267, 1269, 1271, 1272 | Passed |
