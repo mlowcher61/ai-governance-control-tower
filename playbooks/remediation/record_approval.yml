@@ -135,12 +135,29 @@
     - name: Resolve the approval incident in ServiceNow
       when: aigov_approval_kind == 'remediation'
       block:
+        - name: Read the remediation (finding and governance run for the incident and the audit)
+          ansible.builtin.include_role:
+            name: mlowcher61.ai_governance.inventory_api
+            tasks_from: rpc
+          vars:
+            aigov_api_rpc: get_remediation
+            aigov_api_body: {remediation_id: "{{ aigov_remediation_id }}"}
+
+        # a copy: the notification calls the API again, which replaces aigov_api_response (lazy include variables)
+        - name: Keep the remediation's finding and run
+          ansible.builtin.set_fact:
+            aigov_rem_ids:
+              finding_id: "{{ aigov_rem_ids.finding_id }}"
+              governance_run_id: "{{ aigov_rem_ids.governance_run_id }}"
+
         - name: Resolve the approval incident
           ansible.builtin.include_tasks: tasks/notify_approval.yml
           vars:
             aigov_approval_note:
               event: decided
               remediation_id: "{{ aigov_remediation_id }}"
+              finding_id: "{{ aigov_rem_ids.finding_id }}"
+              governance_run_id: "{{ aigov_rem_ids.governance_run_id }}"
               decision: "{{ aigov_rec.decision }}"
               decided_by: "{{ aigov_rec.decided_by | trim }}"
               notes: "{{ aigov_rec.notes | default('', true) }}"
