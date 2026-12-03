@@ -1,0 +1,129 @@
+---
+# Copy one backup off the cluster (runbook RB-11). A short-lived reader pod mounts the backup volume read-only; the file
+# is copied into this job, its SHA-256 is checked against the backup's, and it is uploaded to the backup bucket with the
+# WRITE-ONLY role AIGovBackupWriterRole (it can add copies, never read, list or delete them). The pod and the local copy
+# are always removed. Inputs: aigov_offsite_file, aigov_offsite_sha256. Sets aigov_offsite {status, uri, error}.
+- name: Name the reader pod (once)
+  ansible.builtin.set_fact:
+    aigov_offsite_pod: "governance-db-backup-copy-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
+
+- name: Copy the backup off the cluster
+  block:
+    - name: Find the backup bucket
+      amazon.aws.cloudformation_info:
+        stack_name: "{{ aigov_backup_stack_name }}"
+        region: "{{ aigov_aws_region }}"
+      register: aigov_backup_stack
+
+    - name: Keep the bucket
+      ansible.builtin.set_fact:
+        aigov_offsite_bucket: "{{ aigov_backup_stack.cloudformation[aigov_backup_stack_name].stack_outputs.BackupBucketName }}"
+
+    - name: Make a local working directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: aigov-backup-
+      register: aigov_offsite_dir
+
+    - name: Start a reader pod on the backup volume (read-only)
+      kubernetes.core.k8s:
+        state: present
+        wait: true
+        wait_condition: {type: Ready, status: "True"}
+        wait_timeout: 300
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: "{{ aigov_offsite_pod }}"
+            namespace: "{{ aigov_platform_namespace }}"
+            labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-backup-copy'}) }}"
+          spec:
+            restartPolicy: Never
+            activeDeadlineSeconds: 900
+            containers:
+              - name: reader
+                image: "{{ aigov_platform_images.postgresql }}"
+                command: [sleep, "900"]
+                resources:
+                  requests: {cpu: 10m, memory: 16Mi}
+                volumeMounts:
+                  - {name: backups, mountPath: /backups, readOnly: true}
+            volumes:
+              - name: backups
+                persistentVolumeClaim: {claimName: governance-db-backups, readOnly: true}
+
+    - name: Copy the backup into this job
+      kubernetes.core.k8s_cp:
+        namespace: "{{ aigov_platform_namespace }}"
+        pod: "{{ aigov_offsite_pod }}"
+        remote_path: "/backups/{{ aigov_offsite_file }}"
+        local_path: "{{ aigov_offsite_dir.path }}/{{ aigov_offsite_file }}"
+        state: from_pod
+
+    - name: Read the copy's SHA-256
+      ansible.builtin.stat:
+        path: "{{ aigov_offsite_dir.path }}/{{ aigov_offsite_file }}"
+        checksum_algorithm: sha256
+      register: aigov_offsite_stat
+
+    - name: Check the copy matches the backup
+      ansible.builtin.assert:
+        that: aigov_offsite_stat.stat.checksum | default('') == aigov_offsite_sha256
+        fail_msg: "The copied file's SHA-256 ({{ aigov_offsite_stat.stat.checksum | default('none') }}) does not match the backup's."
+        quiet: true
+
+    - name: Assume the backup writer role
+      amazon.aws.sts_assume_role:
+        role_arn: "{{ aigov_backup_writer_role_arn }}"
+        external_id: "{{ aigov_backup_writer_external_id }}"
+        role_session_name: "aigov-backup-{{ tower_job_id | default(awx_job_id) | default('local') }}"
+        duration_seconds: 900
+        region: "{{ aigov_aws_region }}"
+      register: aigov_offsite_role
+      no_log: true
+
+    # ignore_nonexistent_bucket: the role may not read or list, so the module must not check the key or the bucket first
+    - name: Upload the backup (write-only role)
+      amazon.aws.s3_object:
+        access_key: "{{ aigov_offsite_role.sts_creds.access_key }}"
+        secret_key: "{{ aigov_offsite_role.sts_creds.secret_key }}"
+        session_token: "{{ aigov_offsite_role.sts_creds.session_token }}"
+        region: "{{ aigov_aws_region }}"
+        bucket: "{{ aigov_offsite_bucket }}"
+        object: "aigov-db/{{ aigov_offsite_file }}"
+        src: "{{ aigov_offsite_dir.path }}/{{ aigov_offsite_file }}"
+        mode: put
+        overwrite: always
+        encrypt: true
+        ignore_nonexistent_bucket: true
+        metadata:
+          sha256: "{{ aigov_offsite_sha256 }}"
+
+    - name: Report the off-cluster copy
+      ansible.builtin.set_fact:
+        aigov_offsite:
+          status: uploaded
+          uri: "s3://{{ aigov_offsite_bucket }}/aigov-db/{{ aigov_offsite_file }}"
+          error: ""
+  rescue:
+    - name: Report the failed off-cluster copy (the in-cluster backup stands)
+      ansible.builtin.set_fact:
+        aigov_offsite:
+          status: failed
+          uri: ""
+          error: "{{ ansible_failed_task.name | default('?') }}: {{ ((ansible_failed_result.msg | default('error')) | string)[:300] }}"
+  always:
+    - name: Remove the reader pod
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: "{{ aigov_platform_namespace }}"
+        name: "{{ aigov_offsite_pod }}"
+      failed_when: false
+
+    - name: Remove the local copy
+      ansible.builtin.file:
+        path: "{{ aigov_offsite_dir.path }}"
+        state: absent
+      when: aigov_offsite_dir.path is defined

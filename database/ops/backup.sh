@@ -3,14 +3,14 @@
 # next to it, a readability check (pg_restore --list), then keep only the newest BACKUP_KEEP backups.
 #
 # Connection: libpq variables (PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD); run as the database administrator so
-# every object is readable. Env: BACKUP_DIR (default /backups), BACKUP_KEEP (default 14).
+# every object is readable. Env: BACKUP_DIR (default /backups), BACKUP_KEEP (default 5).
 # It also verifies the WHOLE audit hash chain in the same snapshot (the hourly sweep checks only new events), and exits 6
 # after writing the backup when the chain is broken: the backup is kept as evidence (runbook RB-09).
 # Last line, read by the job:
 #   AIGOV_BACKUP file=<name> bytes=<n> sha256=<hex> kept=<n> audit_events=<n> last_audit_id=<n> chain=intact|broken
 set -euo pipefail
 dir=${BACKUP_DIR:-/backups}
-keep=${BACKUP_KEEP:-14}
+keep=${BACKUP_KEEP:-5}
 [[ "$keep" =~ ^[1-9][0-9]*$ ]] || { echo "ERROR: BACKUP_KEEP must be a positive number" >&2; exit 2; }
 name="${PGDATABASE}-$(date -u +%Y%m%dT%H%M%SZ).dump"
 

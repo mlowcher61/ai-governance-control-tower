@@ -1,0 +1,69 @@
+---
+# AI Governance - Deploy Backup Bucket (task T3.11; runbook RB-11)
+#
+# Creates or updates the CloudFormation stack aigov-db-backups: an S3 bucket for off-cluster copies of the governance
+# database backups (versioned, encrypted, TLS only, public access blocked, a lifecycle rule that deletes copies after
+# aigov_db_backup_offsite_retention_days), plus AIGovBackupWriterRole, which may only ADD copies: it cannot read, list
+# or delete them. The external ID comes from the credential "AI Governance - AWS Backup Writer Role" (never from Git).
+# Then set aigov_db_backup_offsite: true in customer.yml and run configure_aap.yml: Back Up Governance Database uploads
+# each backup.
+#
+# Credentials: the AWS bootstrap credential, "AI Governance - AWS Backup Writer Role".
+- name: AI Governance - deploy the backup bucket stack
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_aws_region: us-west-1
+    aigov_backup_stack_name: aigov-db-backups
+    aigov_backup_template: "{{ playbook_dir }}/../../aws/cloudformation/aigov-db-backups.yaml"
+    aigov_db_backup_offsite_retention_days: 5
+  tasks:
+    - name: Check the backup writer credential and the retention
+      ansible.builtin.assert:
+        that:
+          - aigov_backup_writer_external_id | default('') | length >= 16
+          - aigov_db_backup_offsite_retention_days | int >= 1
+        fail_msg: Attach the credential "AI Governance - AWS Backup Writer Role"; aigov_db_backup_offsite_retention_days must be 1 or more.
+        quiet: true
+
+    - name: Identify the bootstrap principal that will be trusted by the backup writer role
+      amazon.aws.aws_caller_info:
+        region: "{{ aigov_aws_region }}"
+      register: aigov_caller
+
+    - name: Resolve the trusted principal ARN (assumed-role sessions cannot be named in a trust policy)
+      ansible.builtin.set_fact:
+        aigov_trusted_principal_arn: >-
+          {{ aigov_caller.arn if ':user/' in aigov_caller.arn else 'arn:aws:iam::' ~ aigov_caller.account ~ ':root' }}
+
+    - name: Deploy the backup stack
+      amazon.aws.cloudformation:
+        stack_name: "{{ aigov_backup_stack_name }}"
+        state: present
+        region: "{{ aigov_aws_region }}"
+        template_body: "{{ lookup('ansible.builtin.file', aigov_backup_template) }}"
+        capabilities:
+          - CAPABILITY_NAMED_IAM
+        template_parameters:
+          TrustedPrincipalArn: "{{ aigov_trusted_principal_arn }}"
+          BackupWriterExternalId: "{{ aigov_backup_writer_external_id }}"
+          RetentionDays: "{{ aigov_db_backup_offsite_retention_days | string }}"
+        tags:
+          aigov:component: backups
+          aigov:managed-by: ai-governance-control-tower
+      register: aigov_backup_stack
+      no_log: true  # template parameters contain the external ID
+
+    - name: Show the backup stack outputs
+      ansible.builtin.debug:
+        msg:
+          stack: "{{ aigov_backup_stack_name }}"
+          changed: "{{ aigov_backup_stack.changed }}"
+          outputs: "{{ aigov_backup_stack.stack_outputs }}"
+
+    - name: Publish the backup stack outputs
+      ansible.builtin.set_stats:
+        data:
+          aigov_backup_stack_outputs: "{{ aigov_backup_stack.stack_outputs }}"
+        per_host: false

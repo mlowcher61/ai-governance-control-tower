@@ -46,6 +46,17 @@ aigov_aws_templates:
       aigov_evidence_retention_days: "{{ aigov_evidence_retention_days | default(30) }}"
     <<: *aigov_jt_defaults
 
+  - name: AI Governance - Deploy Backup Bucket
+    description: "T3.11 - S3 bucket for off-cluster database backup copies (lifecycle expiry) and the write-only backup writer role (RB-11)"
+    playbook: playbooks/aws/deploy_backup_bucket.yml
+    credentials:
+      - "{{ aigov_aws_bootstrap_credential }}"
+      - AI Governance - AWS Backup Writer Role
+    extra_vars:
+      aigov_aws_region: "{{ aigov_aws_region }}"
+      aigov_db_backup_offsite_retention_days: "{{ aigov_db_backup_offsite_retention_days | default(5) }}"
+    <<: *aigov_jt_defaults
+
   - name: AI Governance - Deploy AWS Event Plumbing
     description: "T3.01 - CloudTrail check, EventBridge rules (agent Region + us-east-1 IAM forwarder), SQS queue and DLQ, EDA reader user"
     playbook: playbooks/aws/deploy_event_plumbing.yml
@@ -549,14 +560,16 @@ aigov_platform_templates:
   - name: AI Governance - Back Up Governance Database
     description: "T3.11 - pg_dump of the governance database into the backup volume, with SHA-256 and the audit position; keeps the newest (RB-11)"
     playbook: playbooks/platform/db_backup.yml
-    credentials:
-      - "{{ aigov_openshift_credential }}"
-      # a broken audit chain found by the full check raises the ServiceNow alert to the security team (RB-09)
-      - AI Governance - ServiceNow
-      - AI Governance - Inventory API (remediator)
+    # A broken audit chain found by the full check raises the ServiceNow alert to the security team (RB-09). With
+    # aigov_db_backup_offsite, each backup is also copied to the backup bucket by the write-only role (RB-11).
+    credentials: >-
+      {{ [aigov_openshift_credential, 'AI Governance - ServiceNow', 'AI Governance - Inventory API (remediator)']
+         + ([aigov_aws_bootstrap_credential, 'AI Governance - AWS Backup Writer Role']
+            if aigov_db_backup_offsite | default(false) | bool else []) }}
     extra_vars:
       aigov_platform_namespace: "{{ aigov_platform_namespace }}"
-      aigov_db_backup_keep: "{{ aigov_db_backup_keep | default(14) }}"
+      aigov_db_backup_keep: "{{ aigov_db_backup_keep | default(5) }}"
+      aigov_aws_region: "{{ aigov_aws_region }}"
       aigov_servicenow_security_group: "{{ aigov_servicenow_security_group | default('', true) }}"
     <<: *aigov_jt_defaults
 

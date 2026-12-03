@@ -111,6 +111,14 @@ aigov_unit_prices: {}
 # dashboards have data. Each run costs a fraction of a cent in AgentCore runtime charges.
 aigov_demo_traffic_enabled: false
 
+# Database backups (T3.11, runbook RB-11). Back Up Governance Database runs daily and keeps the newest
+# aigov_db_backup_keep backups in the cluster. With aigov_db_backup_offsite: true (after the job "AI Governance -
+# Deploy Backup Bucket"), each backup is also copied to S3 by a write-only role; S3 deletes the copies after
+# aigov_db_backup_offsite_retention_days. Production: keep copies off the cluster, often for longer.
+aigov_db_backup_keep: 5
+aigov_db_backup_offsite: false
+aigov_db_backup_offsite_retention_days: 5
+
 # Compliance evidence (T3.08, decision Q-14). Deploy Evidence Bucket creates an S3 bucket with Object Lock default
 # retention. GOVERNANCE: deletable before the end only with s3:BypassGovernanceRetention (used for the demo, 30 days).
 # COMPLIANCE: nobody, including the account root, can delete or shorten it before the end - use this in production,

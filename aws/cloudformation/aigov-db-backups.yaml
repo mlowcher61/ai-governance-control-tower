@@ -1,0 +1,142 @@
+---
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AI Governance Control Tower - off-cluster copies of the governance database backups (task T3.11, runbook RB-11).
+  Back Up Governance Database uploads each backup here through a WRITE-ONLY role: it can add backups but never read,
+  list or delete them, so a compromised automation account cannot read the database or destroy its copies. A lifecycle
+  rule deletes copies after RetentionDays. Restoring from here needs an administrator's read access (runbook RB-11).
+
+Parameters:
+  TrustedPrincipalArn:
+    Type: String
+    Description: IAM principal (the AAP bootstrap credential) allowed to assume the backup writer role.
+    AllowedPattern: "arn:aws[a-z-]*:iam::[0-9]{12}:(user|role|root).*"
+  BackupWriterExternalId:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    Description: External ID required to assume AIGovBackupWriterRole.
+  BucketPrefix:
+    Type: String
+    Default: aigov-db-backups
+    Description: Prefix of the bucket name (the account ID and Region are appended).
+  RetentionDays:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 3650
+    Description: Days a backup copy is kept before the lifecycle rule deletes it.
+
+Resources:
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${BucketPrefix}-${AWS::AccountId}-${AWS::Region}"
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-backups
+            Status: Enabled
+            Prefix: aigov-db/
+            ExpirationInDays: !Ref RetentionDays
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      Tags:
+        - Key: aigov:component
+          Value: backups
+
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt BackupBucket.Arn
+              - !Sub "${BackupBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  BackupWriterRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: AIGovBackupWriterRole
+      Path: /aigov/
+      Description: AI Governance Control Tower - uploads database backup copies; cannot read, list or delete them.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref BackupWriterExternalId
+      Policies:
+        - PolicyName: aigov-backup-write-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UploadBackups
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObjectTagging   # amazon.aws.s3_object reads the tags of the object it wrote (metadata only)
+                Resource: !Sub "${BackupBucket.Arn}/aigov-db/*"
+              - Sid: BucketOwnershipForTheUploader
+                Effect: Allow
+                Action:
+                  - s3:GetBucketOwnershipControls   # s3_object sees ACLs are disabled and sets none (metadata only)
+                Resource: !GetAtt BackupBucket.Arn
+              - Sid: NeverReadOrDelete
+                Effect: Deny
+                Action:
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - s3:ListBucket
+                  - s3:ListBucketVersions
+                  - s3:DeleteObject
+                  - s3:DeleteObjectVersion
+                  - s3:PutBucketPolicy
+                  - s3:PutLifecycleConfiguration
+                  - s3:PutBucketVersioning
+                Resource:
+                  - !GetAtt BackupBucket.Arn
+                  - !Sub "${BackupBucket.Arn}/*"
+      Tags:
+        - Key: aigov:component
+          Value: backups
+
+Outputs:
+  BackupBucketName:
+    Value: !Ref BackupBucket
+  BackupWriterRoleArn:
+    Value: !GetAtt BackupWriterRole.Arn
+  RetentionDays:
+    Value: !Ref RetentionDays

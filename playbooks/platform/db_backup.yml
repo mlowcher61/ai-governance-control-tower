@@ -7,12 +7,16 @@
 # It also verifies the WHOLE audit hash chain in that snapshot (the hourly sweep checks only events written since its
 # last check) and fails, keeping the backup as evidence, when a link is broken (runbook RB-09).
 #
-# The backups stay in the cluster: they protect against data loss and logical damage, not against losing the cluster.
-# In production, also copy the volume off the cluster (for example with OpenShift API for Data Protection, OADP).
+# Off-cluster copy (aigov_db_backup_offsite: true in customer.yml, after Deploy Backup Bucket): each backup is also
+# uploaded to the S3 bucket aigov-db-backups-<account>-<region> with the WRITE-ONLY role AIGovBackupWriterRole (it can
+# add copies, never read, list or delete them), after its SHA-256 is checked; S3 deletes copies after the retention.
+# Without it the backups stay in the cluster: they protect against data loss and damage, not against losing the cluster.
 # Prove a backup can be restored with "AI Governance - Restore Governance Database" (mode drill, the default).
 #
-# Credentials: "OpenShift or Kubernetes API Bearer Token". Artifacts: backup_file, backup_bytes, backup_sha256,
-# backups_kept, audit_events, last_audit_id, audit_chain.
+# Credentials: "OpenShift or Kubernetes API Bearer Token", "AI Governance - ServiceNow", "AI Governance - Inventory API
+# (remediator)"; for the off-cluster copy also the AWS bootstrap credential and "AI Governance - AWS Backup Writer Role".
+# Artifacts: backup_file, backup_bytes, backup_sha256, backups_kept, audit_events, last_audit_id, audit_chain,
+# offsite_status (uploaded | failed | not_configured), offsite_uri.
 - name: AI Governance - back up the governance database
   hosts: localhost
   connection: local
@@ -23,7 +27,9 @@
     aigov_platform_images:
       postgresql: registry.redhat.io/rhel9/postgresql-16:1-1794513854
     aigov_db_name: aigov
-    aigov_db_backup_keep: 14
+    aigov_db_backup_keep: 5
+    aigov_aws_region: us-west-1
+    aigov_backup_stack_name: aigov-db-backups
     aigov_db_backup_storage: 5Gi
     # A broken audit chain found by the full check raises the ServiceNow alert to the security team (runbook RB-09)
     aigov_servicenow_assignment_group: ""
@@ -56,6 +62,18 @@
         fail_msg: "The backup did not complete: {{ aigov_dbops_log[-5:] }}"
         quiet: true
 
+    - name: Copy the backup off the cluster (when the backup writer credential is attached)
+      when: aigov_backup_writer_role_arn | default('') | length > 0
+      ansible.builtin.include_tasks: tasks/copy_backup_offsite.yml
+      vars:
+        aigov_offsite_file: "{{ aigov_dbops_result.file }}"
+        aigov_offsite_sha256: "{{ aigov_dbops_result.sha256 }}"
+
+    - name: Note that no off-cluster copy is configured
+      when: aigov_backup_writer_role_arn | default('') | length == 0
+      ansible.builtin.set_fact:
+        aigov_offsite: {status: not_configured, uri: "", error: ""}
+
     - name: Publish the backup facts
       ansible.builtin.set_stats:
         data:
@@ -66,6 +84,8 @@
           audit_events: "{{ aigov_dbops_result.audit_events | int }}"
           last_audit_id: "{{ aigov_dbops_result.last_audit_id | int }}"
           audit_chain: "{{ aigov_dbops_result.chain }}"
+          offsite_status: "{{ aigov_offsite.status }}"
+          offsite_uri: "{{ aigov_offsite.uri }}"
         per_host: false
 
     # The full chain check covers rows the hourly sweep no longer re-reads (it verifies only new events), so it raises
@@ -94,4 +114,12 @@
         fail_msg: >-
           The backup {{ aigov_dbops_result.file }} was made and kept as evidence, but the audit hash chain is broken at
           event {{ aigov_dbops_result.broken_id }}. Follow runbook RB-09 (docs/runbooks/RB-09-audit-chain-failure.md).
+        quiet: true
+
+    - name: Fail when the off-cluster copy failed (the in-cluster backup was made)
+      ansible.builtin.assert:
+        that: aigov_offsite.status != 'failed'
+        fail_msg: >-
+          The backup {{ aigov_dbops_result.file }} was made in the cluster, but its off-cluster copy failed:
+          {{ aigov_offsite.error }} (runbook RB-11).
         quiet: true
