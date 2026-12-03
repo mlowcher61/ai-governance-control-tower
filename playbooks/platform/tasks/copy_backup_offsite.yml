@@ -100,6 +100,44 @@
         metadata:
           sha256: "{{ aigov_offsite_sha256 }}"
 
+    # Proof on every run: the copy is there, whole (size and checksum metadata, read with the bootstrap credential), and
+    # the writer role cannot read it back (write-only)
+    - name: Read the uploaded copy's metadata
+      amazon.aws.s3_object_info:
+        region: "{{ aigov_aws_region }}"
+        bucket_name: "{{ aigov_offsite_bucket }}"
+        object_name: "aigov-db/{{ aigov_offsite_file }}"
+      register: aigov_offsite_head
+
+    - name: Check the copy is whole
+      vars:
+        aigov_head: "{{ (aigov_offsite_head.object_info | first).object_data | default({}) }}"
+      ansible.builtin.assert:
+        that:
+          - aigov_head.content_length | default(-1) | int == aigov_offsite_stat.stat.size | int
+          - (aigov_head.metadata | default({})).sha256 | default('') == aigov_offsite_sha256
+        fail_msg: "The uploaded copy differs: {{ aigov_head.content_length | default('?') }} bytes, metadata {{ aigov_head.metadata | default({}) }}."
+        quiet: true
+
+    - name: Try to read the copy back with the writer role (must be refused)
+      amazon.aws.s3_object_info:
+        access_key: "{{ aigov_offsite_role.sts_creds.access_key }}"
+        secret_key: "{{ aigov_offsite_role.sts_creds.secret_key }}"
+        session_token: "{{ aigov_offsite_role.sts_creds.session_token }}"
+        region: "{{ aigov_aws_region }}"
+        bucket_name: "{{ aigov_offsite_bucket }}"
+        object_name: "aigov-db/{{ aigov_offsite_file }}"
+      register: aigov_offsite_readback
+      failed_when: false
+
+    - name: Check the writer role is write-only
+      ansible.builtin.assert:
+        that:
+          - aigov_offsite_readback.failed | default(false) | bool
+          - (aigov_offsite_readback.msg | default('') | string) is search('403|Forbidden|AccessDenied|Access Denied', ignorecase=true)
+        fail_msg: "The backup writer role could read the copy back: it must be write-only ({{ aigov_offsite_readback.msg | default('') }})."
+        quiet: true
+
     - name: Report the off-cluster copy
       ansible.builtin.set_fact:
         aigov_offsite:
