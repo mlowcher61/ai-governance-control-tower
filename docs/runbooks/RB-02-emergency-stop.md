@@ -30,8 +30,9 @@ None. An AAP user who may launch **Publish Governance Policies** can do it.
    IAM rights restore the pre-state by hand.
 3. **Optional: stop new work arriving.** Only when the event pipeline itself is the problem: **Automation Decisions →
    Rulebook Activations → AI Governance - AWS Change Events → Disable**. Events wait in the SQS queue (kept 4 days)
-   and are processed when the activation is enabled again. With remediation off (step 1), leaving the activation on is
-   safe: change events still update findings.
+   and are processed when the activation is enabled again; changes made meanwhile make the hourly sweep open a
+   "change events waiting" incident after 10 minutes, which it resolves once the queue drains (RB-08). With
+   remediation off (step 1), leaving the activation on is safe: change events still update findings.
 4. **Optional: clear pending approvals.** In AO, reject the WF-02 approvals that are waiting (or let them expire after
    4 hours). Execute would refuse them anyway after step 1.
 
