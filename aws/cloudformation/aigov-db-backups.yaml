@@ -2,9 +2,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   AI Governance Control Tower - off-cluster copies of the governance database backups (task T3.11, runbook RB-11).
-  Back Up Governance Database uploads each backup here through a WRITE-ONLY role: it can add backups but never read,
-  list or delete them, so a compromised automation account cannot read the database or destroy its copies. A lifecycle
-  rule deletes copies after RetentionDays. Restoring from here needs an administrator's read access (runbook RB-11).
+  Back Up Governance Database uploads each backup here through a WRITE-ONLY role: it can add copies but never read,
+  list or delete them. A lifecycle rule deletes copies after RetentionDays. Reading a copy (Restore Governance Database
+  with aigov_restore_source offsite) needs the bootstrap credential or an administrator (runbook RB-11).
 
 Parameters:
   TrustedPrincipalArn:

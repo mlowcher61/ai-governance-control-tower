@@ -15,7 +15,8 @@
 # from the first event (aigov.verify_audit_chain(0)), and the schema has migrations (the version is reported next to the
 # live one: run Apply Database Migrations after a replace when the backup is older).
 # Connection: libpq variables as the database administrator (PGDATABASE = the live database name).
-# Env: BACKUP_DIR (default /backups), RESTORE_FILE (default: the newest backup), RESTORE_ACTOR (who started it).
+# Env: BACKUP_DIR (default /backups), RESTORE_FILE (default: the newest backup), RESTORE_ACTOR (who started it),
+# RESTORE_DISCARD_FILE=yes (a copy fetched from the backup bucket: remove it and its SHA-256 file afterwards).
 # Last line, read by the job: AIGOV_RESTORE mode=... file=... chain=intact|broken audit_events=<n> last_audit_id=<n>
 #                             last_audit_at=<time> schema_version=<V###> agents=<n> findings=<n> [replaced_db=<name>]
 set -euo pipefail
@@ -36,12 +37,20 @@ case "$mode" in
 esac
 
 file=${RESTORE_FILE:-$(ls -1t "$dir/${live}"-*.dump 2>/dev/null | head -1 | xargs -r basename)}
+# A copy fetched from the backup bucket is staged only for this restore: removed afterwards, whatever happens
+discard() {
+  if [[ "${RESTORE_DISCARD_FILE:-no}" == "yes" && "$file" =~ ^[A-Za-z0-9_.-]+\.dump$ ]]; then
+    rm -f "$dir/$file" "$dir/$file.sha256" && echo "removed the staged copy $file" >&2
+  fi
+  return 0
+}
+trap discard EXIT
 [[ -n "$file" && "$file" =~ ^[A-Za-z0-9_.-]+\.dump$ && -f "$dir/$file" ]] || { echo "ERROR: backup '$file' not found in $dir" >&2; exit 3; }
 (cd "$dir" && sha256sum --check --quiet "$file.sha256") || { echo "ERROR: $file does not match its SHA-256 file" >&2; exit 4; }
 echo "restoring $file into $target (mode $mode)"
 
 # A failed check drops the scratch copy; the live database is never touched before the swap
-cleanup() { [[ "${swapped:-no}" == "yes" ]] || q -d postgres -c "DROP DATABASE IF EXISTS \"$target\"" || true; }
+cleanup() { [[ "${swapped:-no}" == "yes" ]] || q -d postgres -c "DROP DATABASE IF EXISTS \"$target\"" || true; discard; }
 trap cleanup EXIT
 owner=$(q -d postgres -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$live'")
 q -d postgres -c "DROP DATABASE IF EXISTS \"$target\"" -c "CREATE DATABASE \"$target\" OWNER \"${owner:-postgres}\""

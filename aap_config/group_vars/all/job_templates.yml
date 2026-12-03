@@ -574,14 +574,19 @@ aigov_platform_templates:
     <<: *aigov_jt_defaults
 
   - name: AI Governance - Restore Governance Database
-    description: "T3.11 - drill (default) verifies a backup; forensic keeps a read-only copy for an investigation (RB-09); replace: disaster recovery (RB-11)"
+    description: "T3.11 - drill (default), forensic (RB-09) or replace (disaster recovery), from the cluster or the off-cluster copy (RB-11)"
     playbook: playbooks/platform/db_restore.yml
-    credentials:
-      - "{{ aigov_openshift_credential }}"
+    # With aigov_db_backup_offsite, aigov_restore_source: offsite restores an off-cluster copy (read with the bootstrap
+    # credential; the backup writer role cannot read)
+    credentials: >-
+      {{ [aigov_openshift_credential]
+         + ([aigov_aws_bootstrap_credential] if aigov_db_backup_offsite | default(false) | bool else []) }}
     ask_variables_on_launch: true
     extra_vars:
       aigov_platform_namespace: "{{ aigov_platform_namespace }}"
+      aigov_aws_region: "{{ aigov_aws_region }}"
       aigov_restore_mode: drill
+      aigov_restore_source: cluster
       aigov_restore_file: ""
       aigov_restore_confirm: ""
     <<: *aigov_jt_defaults

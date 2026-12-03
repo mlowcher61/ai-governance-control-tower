@@ -23,19 +23,7 @@
         restore.sh: "{{ lookup('ansible.builtin.file', aigov_repo_root ~ '/database/ops/restore.sh', rstrip=false) }}"
 
 - name: Make sure the backup volume exists
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: PersistentVolumeClaim
-      metadata:
-        name: governance-db-backups
-        namespace: "{{ aigov_platform_namespace }}"
-        labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-backups'}) }}"
-      spec:
-        accessModes: [ReadWriteOnce]
-        resources:
-          requests: {storage: "{{ aigov_db_backup_storage }}"}
+  ansible.builtin.include_tasks: backup_volume.yml
 
 - name: "Start the Job - {{ aigov_dbops_script }}"
   kubernetes.core.k8s:

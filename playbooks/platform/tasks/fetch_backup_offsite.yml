@@ -1,0 +1,158 @@
+---
+# Fetch one off-cluster backup copy into the backup volume for Restore Governance Database (runbook RB-11): disaster
+# recovery after the cluster or its backup volume is lost. The bucket is read with the AWS bootstrap credential (the
+# backup writer role cannot read, by design). The copy's SHA-256 is checked against the checksum recorded at upload,
+# and it is staged in the volume as offsite-<file>: backups never rotate it away and a restore never takes it as "the
+# newest"; the restore removes it afterwards. Input: aigov_restore_file (default: the newest copy).
+# Sets aigov_restore_staged (the staged file name) and aigov_restore_source_uri.
+- name: Name the staging pod (once)
+  ansible.builtin.set_fact:
+    aigov_fetch_pod: "governance-db-backup-fetch-{{ now(utc=true, fmt='%Y%m%d%H%M%S') }}"
+
+- name: Fetch the off-cluster copy
+  block:
+    - name: Find the backup bucket
+      amazon.aws.cloudformation_info:
+        stack_name: "{{ aigov_backup_stack_name }}"
+        region: "{{ aigov_aws_region }}"
+      register: aigov_backup_stack
+
+    - name: Keep the bucket
+      ansible.builtin.set_fact:
+        aigov_fetch_bucket: "{{ aigov_backup_stack.cloudformation[aigov_backup_stack_name].stack_outputs.BackupBucketName }}"
+
+    - name: List the copies (no file named)
+      when: aigov_restore_file | length == 0
+      amazon.aws.s3_object:
+        mode: list
+        bucket: "{{ aigov_fetch_bucket }}"
+        prefix: aigov-db/
+        region: "{{ aigov_aws_region }}"
+      register: aigov_fetch_list
+
+    # Copy names carry their UTC time (aigov-YYYYMMDDTHHMMSSZ.dump), so the last in name order is the newest
+    - name: Choose the copy
+      ansible.builtin.set_fact:
+        aigov_fetch_file: >-
+          {{ aigov_restore_file if aigov_restore_file | length > 0
+             else (aigov_fetch_list.s3_keys | default([]) | select('match', '^aigov-db/[A-Za-z0-9_.-]+[.]dump$')
+                   | sort | last | default('') | basename) }}
+
+    - name: Check a copy was found
+      ansible.builtin.assert:
+        that: aigov_fetch_file is match('^[A-Za-z0-9_.-]+[.]dump$')
+        fail_msg: "No backup copy found in s3://{{ aigov_fetch_bucket }}/aigov-db/ (S3 deletes copies after the retention days)."
+        quiet: true
+
+    - name: Read the copy's recorded checksum
+      amazon.aws.s3_object_info:
+        region: "{{ aigov_aws_region }}"
+        bucket_name: "{{ aigov_fetch_bucket }}"
+        object_name: "aigov-db/{{ aigov_fetch_file }}"
+      register: aigov_fetch_head
+
+    - name: Keep the recorded checksum
+      ansible.builtin.set_fact:
+        aigov_fetch_sha256: "{{ (((aigov_fetch_head.object_info | first).object_data | default({})).metadata | default({})).sha256 | default('') }}"
+
+    - name: Check the copy has a recorded checksum
+      ansible.builtin.assert:
+        that: aigov_fetch_sha256 is match('^[0-9a-f]{64}$')
+        fail_msg: "s3://{{ aigov_fetch_bucket }}/aigov-db/{{ aigov_fetch_file }} has no sha256 metadata: it was not uploaded by Back Up Governance Database."
+        quiet: true
+
+    - name: Make a local working directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: aigov-fetch-
+      register: aigov_fetch_dir
+
+    - name: Download the copy
+      amazon.aws.s3_object:
+        mode: get
+        bucket: "{{ aigov_fetch_bucket }}"
+        object: "aigov-db/{{ aigov_fetch_file }}"
+        dest: "{{ aigov_fetch_dir.path }}/offsite-{{ aigov_fetch_file }}"
+        region: "{{ aigov_aws_region }}"
+
+    - name: Read the download's SHA-256
+      ansible.builtin.stat:
+        path: "{{ aigov_fetch_dir.path }}/offsite-{{ aigov_fetch_file }}"
+        checksum_algorithm: sha256
+      register: aigov_fetch_stat
+
+    - name: Check the download matches the checksum recorded at upload
+      ansible.builtin.assert:
+        that: aigov_fetch_stat.stat.checksum | default('') == aigov_fetch_sha256
+        fail_msg: "The downloaded copy's SHA-256 ({{ aigov_fetch_stat.stat.checksum | default('none') }}) differs from the one recorded at upload."
+        quiet: true
+
+    - name: Write the SHA-256 file the restore checks
+      ansible.builtin.copy:
+        content: "{{ aigov_fetch_sha256 }}  offsite-{{ aigov_fetch_file }}\n"
+        dest: "{{ aigov_fetch_dir.path }}/offsite-{{ aigov_fetch_file }}.sha256"
+        mode: "0600"
+
+    - name: Make sure the backup volume exists
+      ansible.builtin.include_tasks: backup_volume.yml
+
+    - name: Start a staging pod on the backup volume
+      kubernetes.core.k8s:
+        state: present
+        wait: true
+        wait_condition: {type: Ready, status: "True"}
+        wait_timeout: 300
+        definition:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: "{{ aigov_fetch_pod }}"
+            namespace: "{{ aigov_platform_namespace }}"
+            labels: "{{ aigov_platform_labels | combine({'app.kubernetes.io/name': 'governance-db-backup-fetch'}) }}"
+          spec:
+            restartPolicy: Never
+            activeDeadlineSeconds: 900
+            containers:
+              - name: stager
+                image: "{{ aigov_platform_images.postgresql }}"
+                command: [sleep, "900"]
+                resources:
+                  requests: {cpu: 10m, memory: 16Mi}
+                volumeMounts:
+                  - {name: backups, mountPath: /backups}
+            volumes:
+              - name: backups
+                persistentVolumeClaim: {claimName: governance-db-backups}
+
+    - name: Stage the copy and its SHA-256 file in the backup volume
+      kubernetes.core.k8s_cp:
+        namespace: "{{ aigov_platform_namespace }}"
+        pod: "{{ aigov_fetch_pod }}"
+        local_path: "{{ aigov_fetch_dir.path }}/{{ item }}"
+        remote_path: "/backups/{{ item }}"
+        state: to_pod
+      loop:
+        - "offsite-{{ aigov_fetch_file }}.sha256"
+        - "offsite-{{ aigov_fetch_file }}"
+
+    - name: Report the staged copy
+      ansible.builtin.set_fact:
+        aigov_restore_staged: "offsite-{{ aigov_fetch_file }}"
+        aigov_restore_source_uri: "s3://{{ aigov_fetch_bucket }}/aigov-db/{{ aigov_fetch_file }}"
+  always:
+    # wait: the volume is ReadWriteOnce, so the restore Job can mount it only after this pod is gone
+    - name: Remove the staging pod
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: "{{ aigov_platform_namespace }}"
+        name: "{{ aigov_fetch_pod }}"
+        wait: true
+        wait_timeout: 120
+      failed_when: false
+
+    - name: Remove the local copy
+      ansible.builtin.file:
+        path: "{{ aigov_fetch_dir.path }}"
+        state: absent
+      when: aigov_fetch_dir.path is defined
