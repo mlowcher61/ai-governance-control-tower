@@ -1744,6 +1744,37 @@ in one sentence and in 30 seconds, with four value points. Added [slide-deck-pro
 for another AI to build a 10-slide deck around the live demo, with a fixed fact sheet and accuracy rules (no ROI figures,
 no certification claims, Foundry and Vertex AI shown as roadmap). Documentation only: no code or environment changes.
 
+## 2026-12-04 - Check Demo Readiness job
+
+The demo script told presenters to "run the demo readiness checklist", but docs/plan/09 section 7 was a list of manual
+checks. It also pointed at the Stage 1 End-to-End Test (three reset-and-assess cycles, far too long before a demo), and
+it missed a trap: **Reset Demo Environment publishes the detection-only profile**, so WF-02 would stop at the policy
+check in Act 5 of either variant unless the demo profile is published again. By the user's decision the checklist is
+now a job.
+
+**AI Governance - Check Demo Readiness** (`playbooks/demo/check_readiness.yml`, about 2 minutes) checks 12 things and
+reports each as pass, warn or fail, with a `TO DO` line saying how to fix it. It fails (`NOT READY`) when a check the
+chosen variant needs has failed (`aigov_demo_variant: A`, or `B` for event-driven):
+
+| # | Check | How |
+|---|---|---|
+| 1 | Demo agents in AWS | The reset's own modules in check mode: would the reset change a role or a tag? (The inventory can be stale right after a reset, so AWS is asked directly.) |
+| 2 | Inventory baseline | The Check Inventory checks, now shared through `playbooks/discovery/tasks/inventory_problems.yml`; Variant B also needs every agent evaluated |
+| 3 | Remediation profile | OPA's live settings: enabled, `enforce`, the demo account allowed |
+| 4 | Live policies match Git | The published commit against the project's commit (warning only) |
+| 5, 6 | Leftovers | Open remediations of the demo agents, undecided AO approvals (the approver would see them during the demo) |
+| 7, 8 | Automation orchestrator | WF-01 to WF-03 published; the LLM smoke test workflow completes |
+| 9 | Dashboards | Every dashboard once, every panel query (the Deploy Platform Services check) |
+| 10, 11 | Event path | The activation is running; no dead letters, no change event waiting more than 5 minutes (Variant B) |
+| 12 | ServiceNow | Reachable, with the open governance incidents (warning only) |
+
+Live on mk6hb (job 2646), right after a reset the user ran: **`NOT READY`** with exactly the two expected failures,
+the agents not yet evaluated and the detection-only profile, each with its fix; the other ten checks passed,
+including the LLM smoke test and 83 panel queries. A local run on ansible-core 2.16 with nothing reachable showed
+every check failing cleanly into its fix. Docs updated: the demo script's setup (now: choose the variant, reset,
+publish the demo profile, WF-01 for Variant B, check readiness, two manual checks), with Variant B notes naming
+`payments_dispute_assistant`; docs/plan/09 section 7; RB-12; the README demo section; the agenda's presenter note.
+
 ---
 
 ## Open items (2026-11-23)

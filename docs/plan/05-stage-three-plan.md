@@ -473,7 +473,7 @@ Each runbook is stored in `docs/runbooks/` and follows the template **Purpose â†
 | RB-09 Audit chain verification failure | Freeze writes (revoke writer JWTs); export the chain; identify the break; incident process |
 | RB-10 Rotate credentials | AWS external IDs and keys, PostgREST JWT secret, AO client secret, LLM key: update the AAP credentials (or secret backend) and re-run Deploy Platform Services for JWTs |
 | RB-11 Database backup and restore | PVC snapshot and `pg_dump` schedule; restore procedure; replay reconciliation |
-| RB-12 Reset demo environment | Run the Reset Demo Environment JT; verify the baseline with the Stage 1 E2E assertions |
+| RB-12 Reset demo environment | Run the Reset Demo Environment workflow, publish the demo profile, then the Check Demo Readiness job (READY) |
 
 ## 11. Enterprise deployment architecture
 

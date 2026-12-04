@@ -23,20 +23,43 @@
 
 ## 2. Pre-demo setup (T-60 minutes)
 
-1. Run the workflow **AI Governance - Reset Demo Environment** in AAP (about 4 minutes: Reset Demo Agents → Load Governance Registry → Publish Governance Policies). This restores the four AgentCore runtimes to the demo baseline (`playbooks/demo/vars/demo_baseline.yml`). `quick_helper_bot` is unregistered, its role has `AdministratorAccess`, and it is tagged `DataClassification=restricted`.
-2. Run the demo readiness checklist ([09-testing-and-validation.md §7](09-testing-and-validation.md#7-demo-readiness-checklist-run-before-every-customer-demo)).
-3. Open browser tabs:
-   - (A) AWS console, Amazon Bedrock AgentCore → Runtimes list
+1. **Choose a variant.** It decides steps 4 and 5.
+   - **Variant A (most reliable):** you start WF-01 by hand during Act 2 and the audience watches it discover and
+     assess the agents.
+   - **Variant B (event-driven, the "wow" moment; the audience agenda follows it):** the agents are assessed before
+     the demo. During Act 2 a "developer in a hurry" attaches `AdministratorAccess` to the compliant agent
+     `payments_dispute_assistant` (IAM role `aigov-demo-payments-dispute-assistant`) live in the AWS console.
+     EventBridge → SQS → Event-Driven Ansible → WF-03 → WF-02 then detect the change and plan the fix with nobody
+     launching anything (41 seconds to detection in the rehearsal; allow 1–3 minutes and use the talk time). If the
+     console is awkward to show, launch the AAP job **AI Governance - Set Demo Scenario** with
+     `aigov_scenario: developer_grant_admin`: it makes the same change as the AWS bootstrap user.
+2. Run the AAP workflow **AI Governance - Reset Demo Environment** (about 4 minutes: Reset Demo Agents → Load
+   Governance Registry → Publish Governance Policies). It restores the four AgentCore runtimes to the demo baseline
+   (`playbooks/demo/vars/demo_baseline.yml`): `quick_helper_bot` is unregistered, its role has `AdministratorAccess`,
+   and it is tagged `DataClassification=restricted`.
+3. **Allow remediation for the demo account (both variants).** Launch **AI Governance - Publish Governance Policies**
+   with `aigov_policy_profile: demo` (about 3 minutes). The reset publishes the **detection-only** profile, and with it
+   WF-02 stops at the policy check in Act 5. The demo profile allows remediation in the demo account only: governance
+   tags are fixed automatically, everything else waits for an approval.
+4. **Variant B only:** start **AI Governance - WF-01 Governance Assessment** in automation orchestrator and wait for it
+   to complete, so the inventory and the dashboards show the assessed baseline (4 agents: 1 compliant, 2
+   noncompliant, 1 unknown) that the developer's change is made against.
+5. **Check readiness.** Launch the AAP job **AI Governance - Check Demo Readiness** with `aigov_demo_variant: A` or
+   `B` (about 2 minutes). It checks the twelve things the demo depends on
+   ([09-testing-and-validation.md §7](09-testing-and-validation.md#7-demo-readiness-checklist-run-before-every-customer-demo))
+   and prints one line per check (`PASS`, `WARN` or `FAIL`) and a `TO DO` line for each problem. Fix every `FAIL` and
+   launch it again until the job succeeds and reports `READY`.
+6. Check by hand the two things the job cannot: log in to AO as the **approver** persona (in a separate browser
+   profile) and open the Approvals page, which must be empty; and have the fallback recording ready.
+7. Open browser tabs:
+   - (A) AWS console, Amazon Bedrock AgentCore → Runtimes list (Variant B: also IAM → Roles →
+     `aigov-demo-payments-dispute-assistant`)
    - (B) AO workflows list
    - (C) AO Approvals page, logged in as the **approver** persona in a separate browser profile
    - (D) Grafana **AI Governance - Inventory and Findings**
-   - (E) Grafana Audit Explorer (Stage 3; until then, the Audit timeline panel of **AI Governance - Agent Detail**)
+   - (E) Grafana **AI Governance - Audit Explorer**
    - (F) AAP Jobs
    - (G) GitHub `policies/governance/policies/iam_001.rego`
-4. **Choose a variant:**
-   - **Variant A (default, most reliable):** the baseline WF-01 runs live during Act 2.
-   - **Variant B (Stage 3, "wow" moment):** start with the agent's role scoped. During Act 2, attach `AdministratorAccess` live in the AWS console (as "a developer in a hurry"). EventBridge → SQS → EDA → AO then detects it automatically. Allow about 1–3 minutes of latency and use the talk time.
-5. Have the fallback recording ready.
 
 ## 3. Script
 
@@ -58,11 +81,11 @@
 **Say:**
 > "Automation orchestrator is running a normal AAP job template with Red Hat certified content for AWS. It uses a **read-only** role, and the credentials live in AAP, not in a script. It collects agents, their models, tools, knowledge bases, tags, and the full IAM permissions of each agent's execution role. Anything it *can't* see, it records as unknown, not as fine."
 
-*(Variant B: attach `AdministratorAccess` now, then say: "A developer just gave an agent admin rights to get unblocked. Watch what happens without anyone running anything.")*
+*(Variant B: instead of starting WF-01, attach `AdministratorAccess` to `aigov-demo-payments-dispute-assistant` now, then say: "A developer just gave an agent admin rights to get unblocked. Watch what happens without anyone running anything." Tab F shows Process Change Event and Assess Agents start on their own.)*
 
 ### Act 3 — Assessment (5:00–7:00)
 
-**Show:** Tab D, Grafana **Inventory and Findings**, which refreshes to 4 agents: 1 compliant, 2 noncompliant, 1 unknown.
+**Show:** Tab D, Grafana **Inventory and Findings**, which refreshes to 4 agents: 1 compliant, 2 noncompliant, 1 unknown. *(Variant B: the dashboard already showed this baseline; after the change, `payments_dispute_assistant` turns noncompliant with a critical IAM-001 finding. Click into it instead of `quick_helper_bot`.)*
 
 **Do:** Click into `quick_helper_bot`, which opens the Agent Detail dashboard.
 
@@ -112,7 +135,7 @@
 
 ### Act 8 — Reporting (15:00–17:30)
 
-**Show:** Tab D, refreshed. `quick_helper_bot` drops from critical to high. It is still noncompliant because it is unregistered and has no owner.
+**Show:** Tab D, refreshed. `quick_helper_bot` drops from critical to high. It is still noncompliant because it is unregistered and has no owner. *(Variant B: `payments_dispute_assistant` is compliant again; say "back to its approved state, verified" and skip the next line.)*
 
 **Say:**
 > "Notice we didn't declare it compliant. Ownership and registration need a human decision, and the system says so. That's what honest governance looks like."
@@ -152,4 +175,4 @@
 
 ## 6. Reset after demo
 
-Run the workflow **AI Governance - Reset Demo Environment**. It restores `AdministratorAccess` on the demo role and the baseline tags (as the restricted `AIGovDemoResetRole`, demo-tagged resources only), resolves the demo findings as `demo_reset` while preserving their audit history, reloads the registry from Git (so a demo registration of `quick_helper_bot` is undone), and republishes the policies from Git.
+Run the workflow **AI Governance - Reset Demo Environment**. It restores `AdministratorAccess` on the demo role and the baseline tags (as the restricted `AIGovDemoResetRole`, demo-tagged resources only), resolves the demo findings as `demo_reset` while preserving their audit history, reloads the registry from Git (so a demo registration of `quick_helper_bot` is undone), and republishes the policies from Git with the detection-only profile, so remediation is off again until the next demo's setup (section 2, step 3). Decide or reject any approval still waiting in AO first: the reset does not close remediations.

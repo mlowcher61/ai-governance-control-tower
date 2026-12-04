@@ -46,6 +46,7 @@ approve the fix. After approval, Ansible makes the fix, the platform proves it w
 ---
 
 *Presenters:* the full script, setup checklist, persona talking points, and likely questions are in
-[plan/11-customer-demo.md](plan/11-customer-demo.md). This agenda follows **Variant B** (event-driven). If the event
+[plan/11-customer-demo.md](plan/11-customer-demo.md). Before the demo, the AAP job **AI Governance - Check Demo
+Readiness** (`aigov_demo_variant: B`) must report `READY`. This agenda follows **Variant B** (event-driven). If the event
 path isn't ready, run Variant A (start WF-01 by hand) and the agenda still applies. Reset afterwards with
 [RB-12](runbooks/RB-12-reset-demo-environment.md).

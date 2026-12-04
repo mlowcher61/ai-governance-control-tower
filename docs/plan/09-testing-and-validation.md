@@ -155,13 +155,34 @@ Each scenario has a playbook in `tests/failure_injection/` that sets up the cond
 
 ## 7. Demo readiness checklist (run before every customer demo)
 
-1. Run **AI Governance - Reset Demo Environment**, then check that the Stage 1 E2E assertions pass.
-2. Confirm the published policy bundle revision equals the expected Git tag.
-3. Confirm the AO workflows are published at the expected versions and the LLM integration is healthy (integration validate).
-4. Confirm approvers can log in to AO and see the Approvals page.
-5. Confirm Grafana dashboards load with the expected baseline (4 agents).
-6. Confirm the EDA activation is running and the SQS DLQ is empty (Stage 3).
-7. Prepare a fallback recording of a successful run in case of an environment outage.
+First prepare the demo ([11-customer-demo.md](11-customer-demo.md) section 2): **Reset Demo Environment**, **Publish
+Governance Policies** with `aigov_policy_profile: demo`, and for the event-driven Variant B a **WF-01** run. Then
+launch the AAP job **AI Governance - Check Demo Readiness** with `aigov_demo_variant: A` or `B` (about 2 minutes). It
+changes nothing, apart from one call to the LLM, and checks:
+
+| # | Check | Passes when | Required for |
+|---|---|---|---|
+| 1 | Demo agents in AWS | The reset's own modules, in check mode, would change no execution role and no runtime tag | A and B |
+| 2 | Inventory baseline | The inventory matches the demo expectations (the Check Inventory checks); for Variant B, all four agents are evaluated | B (warning for A) |
+| 3 | Remediation profile | OPA's live settings: remediation enabled, mode `enforce`, the demo account allowed | A and B |
+| 4 | Live policies match Git | The published bundle's commit is the project's commit (other commits since then do not matter) | Warning only |
+| 5 | No remediation in progress | No remediation of a demo agent is planned, awaiting approval, approved, executing or awaiting verification | A and B |
+| 6 | No approval waiting | No undecided approval in automation orchestrator (the approver would see it during the demo) | A and B |
+| 7 | Workflows published | WF-01, WF-02 and WF-03 exist and their current version is published | A and B |
+| 8 | AI step answers | The AO workflow *AI Governance - LLM Smoke Test (as code)* completes | A and B |
+| 9 | Dashboards | Every dashboard is loaded once and every panel query succeeds (the Deploy Platform Services check) | A and B |
+| 10 | Change-event activation | *AI Governance - AWS Change Events* is enabled and running | B (warning for A) |
+| 11 | Change-event queues | No dead letters, and no change event has waited more than 5 minutes | B (warning for A) |
+| 12 | ServiceNow | Reachable; the open governance incidents are listed | Warning only |
+
+The job log shows one line per check (`PASS`, `WARN` or `FAIL`) and a `TO DO` line with the fix for each problem. The
+job fails with `NOT READY` when a required check fails: fix it and launch the job again. Artifacts:
+`schemas/artifacts.v1.json#/$defs/demo_readiness`.
+
+Two items stay manual:
+
+13. The approver persona can log in to automation orchestrator, and its Approvals page is empty.
+14. A fallback recording of a successful run is ready, in case the environment fails.
 
 ## 8. AI explanation quality checks
 

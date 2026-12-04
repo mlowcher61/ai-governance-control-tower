@@ -124,7 +124,7 @@ Everything is linked by one correlation ID and written to a hash-chained audit l
 | T1.10 Evaluate job | Done: **AI Governance - Evaluate Governance Policies** reads each agent's policy input, asks OPA, checks the answer against the contract, and records it. Recording opens, refreshes or closes findings and writes the audit log. The findings handed to the AI step come from a new view, `api.findings_for_explanation` (migration V003). It holds structured fields only: values the agent owner controls are masked, only safe characters are kept, length is limited, and next steps come from the policy's own remediation text. On mk6hb: job 154 evaluated 4 agents (1 compliant, 2 noncompliant, 1 unknown) and published 9 sanitized findings; the repeat run (job 156) opened no duplicates; **Check Inventory** (job 157) confirmed compliance, risk and the exact open findings per agent. The CI database test now runs the whole chain, from fixtures to policy inputs to golden decisions to findings |
 | T1.11 WF-01 Governance Assessment | Done: [`wf01_governance_assessment.yml`](ao_workflows/definitions/wf01_governance_assessment.yml) chains Discover → Evaluate → *findings to explain?* → AI explanation (advisory) → **Record AI Explanations** → **Publish Assessment Summary**. The summary job closes the governance run with an audit entry (migration V004). On mk6hb (see [VERIFIED.md](ao_workflows/reference/VERIFIED.md)): execution `98433f4f` explained and recorded all 9 findings; execution `c559f2d6` took the nothing-to-explain branch. Along the way I fixed config as code wiping the AO trigger credential; `configure_ao.yml` now re-issues it when needed and disables the orphaned one |
 | T1.12 Grafana dashboards | Done: **AI Governance - Inventory and Findings** and **AI Governance - Agent Detail** are provisioned from [`dashboards/json/`](dashboards/README.md) and query only the reporting views from migration V005, as the read-only `grafana_ro` user. **Deploy Platform Services** (job 182 on mk6hb) published them and checked them live: each dashboard is loaded once, and all 24 panel queries ran through Grafana. CI runs every panel query as `grafana_ro` on the demo data |
-| T1.13 Demo reset, Stage 1 E2E, rehearsal | Done: **AI Governance - Reset Demo Environment** is an AAP workflow: Reset Demo Agents → Load Governance Registry → Publish Governance Policies. Reset Demo Agents restores the demo baseline in AWS through the restricted demo reset role (new modules `iam_role_managed_policies` and `agentcore_runtime_tags`), and marks the demo findings `demo_reset` with an audit entry (migration V006). It is idempotent. **AI Governance - Stage 1 End-to-End Test**, job 224 on mk6hb: acceptance **A1-1 to A1-9 passed in 3 consecutive reset + WF-01 cycles with an identical end state** (WF-01 executions `7b566ad7`, `9e7d1c45`, `d68ce050`). The demo script now uses the real workflow and dashboard names |
+| T1.13 Demo reset, Stage 1 E2E, rehearsal | Done: **AI Governance - Reset Demo Environment** is an AAP workflow: Reset Demo Agents → Load Governance Registry → Publish Governance Policies. Reset Demo Agents restores the demo baseline in AWS through the restricted demo reset role (new modules `iam_role_managed_policies` and `agentcore_runtime_tags`), and marks the demo findings `demo_reset` with an audit entry (migration V006). It is idempotent. **AI Governance - Stage 1 End-to-End Test**, job 224 on mk6hb: acceptance **A1-1 to A1-9 passed in 3 consecutive reset + WF-01 cycles with an identical end state** (WF-01 executions `7b566ad7`, `9e7d1c45`, `d68ce050`). The demo script now uses the real workflow and dashboard names. **AI Governance - Check Demo Readiness** (2026-12-04) replaces the manual pre-demo checklist: 12 checks (AWS baseline, inventory, remediation profile, live policies, leftover remediations and AO approvals, workflows, the AI step, every dashboard panel, the event path, ServiceNow), each pass, warn or fail with its fix |
 | T2.01 Remediation authorization policies | Done: the action catalog, the policy-to-action map, `governance.remediation.authz` and `governance.remediation.route` (see [policies/README.md](policies/README.md#remediation-authorization-stage-2)), 29 new tests. **Remediation stays off in the committed settings**; the demo profile enables it for one account at publish time. Published on mk6hb (job 259: 84/84 tests, golden decisions live, detection-only) |
 | T2.02 Remediation lifecycle (database) | Done: migration V007 adds the remediation functions and their state machine. The database itself enforces the rules: only OPA's chosen action for an eligible violation, no approval bypass, no execution in dry runs, approved rollback only, verification before a finding is resolved, one active remediation per finding, cooldowns, and full audit. Applied on mk6hb (job 261) |
 | T2.03 Get Finding Context and Reassess Agent | Done: **Get Finding Context** publishes a finding's remediation context; an unknown finding reports `not_found`. **Reassess Agent** re-collects the agent live from AWS (read-only) and asks OPA, without changing findings, then reports `compliant` (stale), `noncompliant`, `missing_evidence` or `error`. On mk6hb: jobs 266 and 268 (context), and 274/275/277/278 (noncompliant, missing evidence, noncompliant, error) |
@@ -258,19 +258,27 @@ The configuration-as-code entry points are:
 
 Credentials are entered into AAP (or pulled from your secret manager). **No secrets are ever stored in this repository.**
 
-## Running the Stage 1 demo
+## Running the demo
 
-Once the steps above are done, a demo takes three actions. The full script with talking points is in
-[docs/plan/11-customer-demo.md](docs/plan/11-customer-demo.md).
+The full script with talking points, and the event-driven Variant B, are in
+[docs/plan/11-customer-demo.md](docs/plan/11-customer-demo.md). Once the setup steps above are done:
 
-1. **Before the demo:** run the AAP workflow **AI Governance - Reset Demo Environment** (about 4 minutes). It puts the
-   four demo agents back to their baseline. `quick_helper_bot` is unregistered, has `AdministratorAccess` and
-   restricted data. It also resets their findings, then reloads the registry and the policies from Git.
+1. **Before the demo (about 15 minutes):**
+   - run the AAP workflow **AI Governance - Reset Demo Environment** (about 4 minutes). It puts the four demo agents
+     back to their baseline: `quick_helper_bot` is unregistered, has `AdministratorAccess` and restricted data. It
+     also resets their findings, then reloads the registry and the policies from Git, with remediation off;
+   - launch **AI Governance - Publish Governance Policies** with `aigov_policy_profile: demo`, which allows remediation
+     in the demo account only (the demo approves and executes a fix);
+   - launch **AI Governance - Check Demo Readiness** (`aigov_demo_variant: A`; `B` for the event-driven variant,
+     after a WF-01 run). It checks everything the demo depends on, from the AWS baseline to the AI step, the
+     dashboards and the event path, and says what to fix. Run it until it reports `READY`.
 2. **During the demo:** start **AI Governance - WF-01 Governance Assessment** in automation orchestrator and show it run:
-   discovery, policy evaluation, the AI explanations, and the summary.
+   discovery, policy evaluation, the AI explanations, and the summary. Then remediate `quick_helper_bot`'s IAM-001
+   finding with WF-02: approve in AO, and watch AAP execute and verify the fix.
 3. **Show the result** in Grafana (**Executive Overview**, then **Agent Detail** for `quick_helper_bot`): 4 agents,
    1 compliant, 2 noncompliant, 1 unknown. `quick_helper_bot` is critical (risk 100) with 7 open findings, each with the policy's
    explanation and the AI's plain-language explanation.
+4. **After the demo:** run **Reset Demo Environment** again (it switches remediation off).
 
 **Prove it is repeatable:** **AI Governance - Stage 1 End-to-End Test** runs reset + WF-01 three times and checks
 every Stage 1 acceptance criterion (A1-1 to A1-9 in [docs/plan/09](docs/plan/09-testing-and-validation.md#61-stage-1)),
