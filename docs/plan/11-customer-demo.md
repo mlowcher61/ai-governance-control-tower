@@ -3,6 +3,7 @@
 **Duration:** 15–20 minutes (+ Q&A)
 **Audience:** CISO office, cloud security, platform automation, risk and compliance
 **Environment:** Controlled demo AWS account and the governance OpenShift environment. **Never run against customer production.**
+**Audience handout:** the one-page agenda in [../demo-agenda.md](../demo-agenda.md).
 
 ---
 

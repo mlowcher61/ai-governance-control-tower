@@ -1735,6 +1735,15 @@ Every governance job ran as `svc-aigov-ao`. The agent is back at its baseline, s
 One operator note: an interrupted launch of Set Demo Scenario had in fact started (job 1646). The retry (1650) found
 the policy already attached and changed nothing, because the modules are idempotent.
 
+## 2026-12-03 - Customer demo agenda
+
+Added [demo-agenda.md](demo-agenda.md): a one-page agenda for the audience (30 minutes: a 20-minute live demo and Q&A). It
+follows the event-driven Variant B and uses the timings from the 2026-12-01 rehearsal. The presenter script
+[plan/11-customer-demo.md](plan/11-customer-demo.md) links to it. Added [elevator_pitch.md](elevator_pitch.md): the demo
+in one sentence and in 30 seconds, with four value points. Added [slide-deck-prompt.md](slide-deck-prompt.md): a prompt
+for another AI to build a 10-slide deck around the live demo, with a fixed fact sheet and accuracy rules (no ROI figures,
+no certification claims, Foundry and Vertex AI shown as roadmap). Documentation only: no code or environment changes.
+
 ---
 
 ## Open items (2026-11-23)
