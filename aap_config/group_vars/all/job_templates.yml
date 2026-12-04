@@ -329,6 +329,27 @@ aigov_e2e_templates:
       aigov_scenario: ""
     <<: *aigov_jt_defaults
 
+  - name: AI Governance - Check Demo Readiness
+    description: "Before a demo: checks AWS, inventory, policies, AO, the AI step, dashboards and the event path; pass, warn or fail with what to do"
+    playbook: playbooks/demo/check_readiness.yml
+    credentials:
+      - AI Governance - Inventory API (evaluator)
+      - "{{ aigov_aws_bootstrap_credential }}"
+      - "{{ aigov_openshift_credential }}"
+      - "{{ aigov_aap_credential }}"
+      - AI Governance - Automation Orchestrator
+      - AI Governance - ServiceNow
+    ask_variables_on_launch: true
+    timeout: 900
+    extra_vars:
+      aigov_demo_variant: B
+      aigov_readiness_llm_test: true
+      aigov_aws_region: "{{ aigov_aws_region }}"
+      aigov_aws_account_id: "{{ aigov_aws_account_id }}"
+      aigov_platform_namespace: "{{ aigov_platform_namespace }}"
+      aigov_opa_url: "http://opa.{{ aigov_platform_namespace }}.svc:8181"
+    <<: *aigov_jt_defaults
+
   - name: AI Governance - Stage 1 End-to-End Test
     description: "T1.13 - three cycles of Reset Demo Environment + WF-01, checking acceptance A1-1 to A1-9 and an identical end state"
     playbook: playbooks/e2e/stage1_e2e.yml

@@ -1,0 +1,635 @@
+---
+# AI Governance - Check Demo Readiness (docs/plan/09 section 7, docs/plan/11 section 2, runbook RB-12)
+#
+# Run it after the pre-demo setup: Reset Demo Environment, Publish Governance Policies with the demo profile and, for
+# Variant B, WF-01. It checks everything the demo depends on and reports each check as pass, warn or fail, with what
+# to do. The job fails when a check the chosen variant needs has failed.
+#
+#   aigov_demo_variant: B (default)  event-driven: a "developer" gives payments_dispute_assistant AdministratorAccess
+#                                    and the event pipeline detects it. Needs the evaluated baseline, the change-event
+#                                    activation and empty queues.
+#   aigov_demo_variant: A            WF-01 is started by hand during the demo: the inventory and event checks only warn.
+#
+# Checks:
+#    1 demo agents in AWS: the reset's own modules in check mode (would Reset Demo Environment change anything?)
+#    2 inventory baseline: the agents, their evidence, registrations and (Variant B: all evaluated) posture
+#    3 remediation profile: remediation enabled for the demo account (the reset publishes detection only)
+#    4 live policies match Git: the published bundle's commit is this project's commit (warning only)
+#    5 no remediation of a demo agent in progress (an open WF-02 run)
+#    6 no approval waiting in automation orchestrator (the approver would see it during the demo)
+#    7 WF-01, WF-02 and WF-03 published in automation orchestrator
+#    8 the AI step answers: the AO workflow "AI Governance - LLM Smoke Test (as code)" completes
+#    9 Grafana: every dashboard loads once and every panel query succeeds
+#   10 the change-event activation is running
+#   11 the change-event queues: no dead letters, no event waiting longer than aigov_readiness_backlog_minutes
+#   12 ServiceNow reachable (warning only), with the open governance incidents
+# It changes nothing, except that check 8 runs the LLM smoke test workflow (one LLM call, no AAP job;
+# aigov_readiness_llm_test: false skips it).
+#
+# Credentials: "AI Governance - Inventory API (evaluator)", the AWS bootstrap credential, the OpenShift credential,
+# the AAP credential (aigov_aap_credential), "AI Governance - Automation Orchestrator", "AI Governance - ServiceNow".
+# Artifacts: schemas/artifacts.v1.json#/$defs/demo_readiness.
+- name: AI Governance - check demo readiness
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../discovery/vars/demo_expectations.yml
+    - vars/demo_baseline.yml
+    - ../../ao_workflows/config/connections.yml
+  vars:
+    aigov_repo_root: "{{ playbook_dir }}/../.."
+    aigov_demo_variant: B
+    aigov_aws_region: us-west-1
+    aigov_aws_account_id: ""
+    aigov_platform_namespace: ai-governance
+    aigov_opa_url: "http://opa.{{ aigov_platform_namespace }}.svc:8181"
+    aigov_governance_stack_name: aigov-governance-roles
+    aigov_demo_stack_name: aigov-demo-agents
+    aigov_events_stack_name: aigov-events
+    aigov_eda_activation: AI Governance - AWS Change Events
+    aigov_readiness_workflows:
+      - AI Governance - WF-01 Governance Assessment
+      - AI Governance - WF-02 Closed-Loop Remediation
+      - AI Governance - WF-03 Targeted Re-assessment
+    aigov_readiness_llm_test: true
+    aigov_readiness_llm_workflow: AI Governance - LLM Smoke Test (as code)
+    aigov_readiness_backlog_minutes: 5
+    # Remediation statuses of a WF-02 run that has not finished (verified, failed, expired and the rest are final)
+    aigov_readiness_open_statuses: [planned, awaiting_approval, approved, executing, succeeded]
+    aigov_readiness: []
+  tasks:
+    - name: Check the inputs
+      ansible.builtin.assert:
+        that:
+          - aigov_demo_variant in ['A', 'B']
+          - aigov_aws_account_id | string is match('^[0-9]{12}$')
+        fail_msg: "aigov_demo_variant is A or B, and aigov_aws_account_id the demo account (config as code sets it)."
+        quiet: true
+
+    - name: Note what the variant needs
+      ansible.builtin.set_fact:
+        aigov_event_driven: "{{ aigov_demo_variant == 'B' }}"
+        aigov_demo_agents: "{{ aigov_demo_baseline | map(attribute='runtime') | list }}"
+
+    # ---- 1. Demo agents in AWS ----------------------------------------------------------------------------------
+    - name: Check 1 - demo agents in AWS
+      block:
+        - name: Read the governance and demo stack outputs
+          amazon.aws.cloudformation_info:
+            stack_name: "{{ item }}"
+            region: "{{ aigov_aws_region }}"
+          loop:
+            - "{{ aigov_governance_stack_name }}"
+            - "{{ aigov_demo_stack_name }}"
+          register: aigov_rb_stacks
+
+        - name: Keep the stack outputs
+          ansible.builtin.set_fact:
+            aigov_rb_gov: "{{ aigov_rb_stacks.results[0].cloudformation[aigov_governance_stack_name].stack_outputs }}"
+            aigov_rb_demo: "{{ aigov_rb_stacks.results[1].cloudformation[aigov_demo_stack_name].stack_outputs }}"
+
+        # check mode: only reads; "changed" means the role is not at the baseline
+        - name: Would the reset change an execution role?
+          mlowcher61.ai_governance.iam_role_managed_policies:
+            region: "{{ aigov_aws_region }}"
+            role_name: "{{ item.role_name }}"
+            managed_policies: "{{ item.managed_policies | map('replace', 'approved', aigov_rb_gov.ApprovedAgentRuntimePolicyArn) | list }}"
+            permissions_boundary: ""
+          check_mode: true
+          loop: "{{ aigov_demo_baseline }}"
+          loop_control:
+            label: "{{ item.role_name }}"
+          register: aigov_rb_roles
+
+        - name: Would the reset change a runtime's tags?
+          mlowcher61.ai_governance.agentcore_runtime_tags:
+            region: "{{ aigov_aws_region }}"
+            resource_arn: "{{ aigov_rb_demo[item.runtime_arn_output] }}"
+            tags: "{{ aigov_demo_stack_tags | combine(item.tags) }}"
+          check_mode: true
+          loop: "{{ aigov_demo_baseline }}"
+          loop_control:
+            label: "{{ item.runtime }}"
+          register: aigov_rb_tags
+
+        - name: Record check 1
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: demo agents in AWS
+            aigov_rc_ok: "{{ (aigov_rb_roles.results + aigov_rb_tags.results) | selectattr('changed') | list | length == 0 }}"
+            aigov_rc_required: true
+            aigov_rc_detail: >-
+              {%- set d = [] -%}
+              {%- for r in aigov_rb_roles.results if r.changed -%}
+              {%- set _ = d.append(r.item.role_name ~ ': would attach ' ~ (r.attached | map('regex_replace', '^.*/', '') | list)
+                                   ~ ', detach ' ~ (r.detached | map('regex_replace', '^.*/', '') | list)
+                                   ~ (', remove boundary ' ~ r.boundary_before if r.boundary_before else '')) -%}
+              {%- endfor -%}
+              {%- for r in aigov_rb_tags.results if r.changed -%}
+              {%- set _ = d.append(r.item.runtime ~ ': tags to restore ' ~ (r.added | list) ~ ', to remove ' ~ r.removed) -%}
+              {%- endfor -%}
+              {{ d | join('; ') if d else (aigov_demo_baseline | length | string) ~ ' execution roles and runtimes are at the demo baseline' }}
+            aigov_rc_fix: Run the AAP workflow "AI Governance - Reset Demo Environment".
+      rescue:
+        - name: Record check 1 (could not be read)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: demo agents in AWS
+            aigov_rc_ok: false
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check the AWS bootstrap credential and the stacks aigov-governance-roles and aigov-demo-agents.
+
+    # ---- 2. Inventory baseline ----------------------------------------------------------------------------------
+    - name: Check 2 - inventory baseline
+      block:
+        - name: Check the Inventory API credential (evaluator)
+          ansible.builtin.include_role:
+            name: mlowcher61.ai_governance.inventory_api
+
+        - name: Read the inventory and compare it with the demo expectations
+          ansible.builtin.include_tasks: ../discovery/tasks/inventory_problems.yml
+
+        - name: Find the agents not evaluated since the reset
+          ansible.builtin.set_fact:
+            aigov_rb_not_evaluated: >-
+              {{ aigov_overview | selectattr('compliance_status', 'equalto', 'not_evaluated') | map(attribute='name') | list }}
+
+        - name: Record check 2
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: inventory baseline
+            aigov_rc_ok: "{{ aigov_problems | length == 0 and (not aigov_event_driven | bool or aigov_rb_not_evaluated | length == 0) }}"
+            aigov_rc_required: "{{ aigov_event_driven }}"
+            aigov_rc_detail: >-
+              {{ (aigov_problems
+                  + (['not evaluated since the reset: ' ~ (aigov_rb_not_evaluated | join(', '))]
+                     if aigov_event_driven | bool and aigov_rb_not_evaluated | length > 0 else [])) | join('; ')
+                 or (aigov_overview | map(attribute='name') | zip(aigov_overview | map(attribute='compliance_status'))
+                     | map('join', ' ') | join(', ')) }}
+            aigov_rc_fix: >-
+              {{ 'Start WF-01 in automation orchestrator after the reset, so the inventory and the dashboards show the
+              evaluated baseline the change is made against. If differences remain, run Reset Demo Environment, then WF-01.'
+              if aigov_event_driven | bool else
+              'WF-01 refreshes the inventory during the demo. If differences remain after a WF-01 run, run Reset Demo
+              Environment, then WF-01.' }}
+      rescue:
+        - name: Record check 2 (could not be read)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: inventory baseline
+            aigov_rc_ok: false
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check the Inventory API (Deploy Platform Services) and its evaluator credential (Issue API Tokens).
+
+    # ---- 3 and 4. Live policies ---------------------------------------------------------------------------------
+    - name: Checks 3 and 4 - live policies
+      block:
+        - name: Read the live policy bundle from OPA
+          ansible.builtin.uri:
+            url: "{{ aigov_opa_url }}/v1/data/governance/platform/info"
+          register: aigov_rb_opa
+
+        - name: Keep the live settings and this project's commit
+          ansible.builtin.set_fact:
+            aigov_rb_info: "{{ aigov_rb_opa.json.result }}"
+            aigov_rb_project_revision: "{{ lookup('ansible.builtin.env', 'PROJECT_REVISION') | default('', true) }}"
+
+        - name: Record check 3
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: remediation profile
+            aigov_rc_ok: >-
+              {{ aigov_rb_info.remediation.enabled | bool and aigov_rb_info.remediation.mode == 'enforce'
+                 and aigov_aws_account_id | string in (aigov_rb_info.remediation.allowed_accounts | map('string') | list) }}
+            aigov_rc_required: true
+            aigov_rc_detail: >-
+              {{ ('remediation enabled, mode ' ~ aigov_rb_info.remediation.mode ~ ', accounts '
+                  ~ (aigov_rb_info.remediation.allowed_accounts | join(', ')))
+                 if aigov_rb_info.remediation.enabled | bool
+                 else ('remediation disabled (' ~ aigov_rb_info.remediation.mode ~ '): WF-02 would stop at the policy check') }}
+            aigov_rc_fix: >-
+              Launch "AI Governance - Publish Governance Policies" with aigov_policy_profile: demo (Reset Demo Environment
+              publishes the detection-only profile).
+
+        - name: Record check 4
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: live policies match Git
+            aigov_rc_ok: >-
+              {{ aigov_rb_project_revision | length == 0 or aigov_rb_info.bundle_revision | default('') == aigov_rb_project_revision }}
+            aigov_rc_required: false
+            aigov_rc_detail: >-
+              published from commit {{ (aigov_rb_info.bundle_revision | default('?'))[:12] }}{{ '; this project is at '
+              ~ aigov_rb_project_revision[:12] if aigov_rb_project_revision | length > 0 else '' }}
+            aigov_rc_fix: >-
+              If policies/ changed since that commit, launch Publish Governance Policies (aigov_policy_profile: demo)
+              again; other commits do not matter.
+      rescue:
+        - name: Record check 3 (OPA not reachable)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: remediation profile
+            aigov_rc_ok: false
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check OPA in the governance namespace (Deploy Platform Services), then publish the demo profile.
+
+    # ---- 5. Remediations in progress ----------------------------------------------------------------------------
+    - name: Check 5 - no remediation in progress
+      block:
+        - name: Read the open remediations of the demo agents
+          ansible.builtin.include_role:
+            name: mlowcher61.ai_governance.inventory_api
+            tasks_from: view
+          vars:
+            aigov_api_view: remediations
+            aigov_api_query: >-
+              {{ 'select=remediation_id,agent_name,policy_id,status,created_at&order=created_at'
+                 ~ '&agent_name=in.(' ~ aigov_demo_agents | join(',') ~ ')'
+                 ~ '&status=in.(' ~ aigov_readiness_open_statuses | join(',') ~ ')' }}
+
+        - name: Record check 5
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: no remediation in progress
+            aigov_rc_ok: "{{ aigov_api_response | length == 0 }}"
+            aigov_rc_required: true
+            aigov_rc_detail: >-
+              {{ aigov_api_response | map(attribute='agent_name')
+                 | zip(aigov_api_response | map(attribute='policy_id'), aigov_api_response | map(attribute='status'),
+                       aigov_api_response | map(attribute='remediation_id') | map('truncate', 8, true, ''),
+                       aigov_api_response | map(attribute='created_at') | map('truncate', 16, true, ''))
+                 | map('join', ' ') | join('; ') or 'none' }}
+            aigov_rc_fix: >-
+              Each is a WF-02 run that has not finished. Decide its approval in automation orchestrator (reject it if it
+              came from a test) or let it expire after 4 hours. Reset Demo Environment does not close remediations.
+      rescue:
+        - name: Record check 5 (could not be read)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: no remediation in progress
+            aigov_rc_ok: false
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check the Inventory API and its evaluator credential.
+
+    # ---- 6 to 8. Automation orchestrator ------------------------------------------------------------------------
+    - name: Checks 6 to 8 - automation orchestrator
+      block:
+        - name: Log in to automation orchestrator
+          ansible.builtin.include_tasks: ../../ao_workflows/tasks/ao_login.yml
+
+        - name: Read the most recent approvals
+          ansible.builtin.uri:
+            url: "{{ aigov_ao_api }}/approvals?limit=100&sort=-updated_at"
+            headers: "{{ aigov_ao_headers }}"
+            validate_certs: "{{ aigov_ao_validate_certs }}"
+          register: aigov_rb_approvals
+
+        - name: Find the approvals still waiting for a decision
+          ansible.builtin.set_fact:
+            aigov_rb_waiting: >-
+              {%- set w = [] -%}
+              {%- for a in aigov_rb_approvals.json.resources | default([])
+                    if a.status | default('') not in ['approved', 'rejected', 'expired', 'cancelled', 'canceled'] -%}
+              {%- set _ = w.append(((a.workflow_context | default({}, true)).workflow_name | default('?', true))
+                                   | replace('AI Governance - ', '') ~ ' / ' ~ a.approval_node_id | default('?')
+                                   ~ ' (' ~ a.status | default('?') ~ ', ' ~ (a.created_at | default('') | string)[:16] ~ '): '
+                                   ~ (a.prompt | default('') | string | replace('\n', ' '))[:90]) -%}
+              {%- endfor -%}
+              {{ w }}
+
+        - name: Record check 6
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: no approval waiting
+            aigov_rc_ok: "{{ aigov_rb_waiting | length == 0 }}"
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ aigov_rb_waiting | join('; ') or 'no approval waiting' }}"
+            aigov_rc_fix: >-
+              The approver would see these on the Approvals page during the demo. Decide them in automation orchestrator
+              (reject the ones that came from tests) or let them expire after 4 hours.
+
+        - name: Read the workflows
+          ansible.builtin.uri:
+            url: "{{ aigov_ao_api }}/workflows?limit=100"
+            headers: "{{ aigov_ao_headers }}"
+            validate_certs: "{{ aigov_ao_validate_certs }}"
+          register: aigov_rb_wf_list
+
+        - name: Read each governance workflow
+          vars:
+            aigov_rb_wf_id: >-
+              {{ aigov_rb_wf_list.json.resources | selectattr('name', 'equalto', item) | map(attribute='id') | first | default('') }}
+          ansible.builtin.uri:
+            url: "{{ aigov_ao_api }}/workflows/{{ aigov_rb_wf_id }}"
+            headers: "{{ aigov_ao_headers }}"
+            validate_certs: "{{ aigov_ao_validate_certs }}"
+            status_code: [200, 404]
+          when: aigov_rb_wf_id | length > 0
+          loop: "{{ aigov_readiness_workflows }}"
+          register: aigov_rb_wfs
+
+        - name: Record check 7
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rb_wf_states: >-
+              {%- set s = [] -%}
+              {%- for r in aigov_rb_wfs.results -%}
+              {%- set j = r.json | default({}) -%}
+              {%- set _ = s.append({'name': r.item | replace('AI Governance - ', ''),
+                                    'ok': r is not skipped and r.status | default(0) == 200
+                                          and j.published_version_number | default(none) is not none
+                                          and j.published_version_number == j.current_version,
+                                    'text': (r.item | replace('AI Governance - ', '')) ~ ': '
+                                            ~ ('missing' if r is skipped else ('version ' ~ j.current_version | default('?')
+                                            ~ (', published' if j.published_version_number | default(none) == j.current_version
+                                               else ', published version ' ~ j.published_version_number | default('none'))))}) -%}
+              {%- endfor -%}
+              {{ s }}
+            aigov_rc_check: workflows published
+            aigov_rc_ok: "{{ aigov_rb_wf_states | rejectattr('ok') | list | length == 0 }}"
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ aigov_rb_wf_states | map(attribute='text') | join('; ') }}"
+            aigov_rc_fix: Launch "AI Governance - Apply AO Workflows" (it loads the workflows from Git and publishes them).
+
+        - name: Check 8 - the AI step answers
+          when: aigov_readiness_llm_test | bool
+          block:
+            - name: Read the LLM integration's cached status
+              ansible.builtin.uri:
+                url: "{{ aigov_ao_api }}/integrations"
+                headers: "{{ aigov_ao_headers }}"
+                validate_certs: "{{ aigov_ao_validate_certs }}"
+              register: aigov_rb_integrations
+
+            - name: Run the LLM smoke test workflow
+              ansible.builtin.include_tasks: ../../ao_workflows/tasks/run_one.yml
+              vars:
+                aigov_ao_workflow_name: "{{ aigov_readiness_llm_workflow }}"
+                aigov_ao_input: {}
+                aigov_ao_use_published: true
+                aigov_ao_wait: true
+                aigov_ao_wait_retries: 18
+
+            - name: Record check 8
+              ansible.builtin.include_tasks: tasks/readiness_result.yml
+              vars:
+                aigov_rc_check: AI step answers
+                aigov_rc_ok: true
+                aigov_rc_required: true
+                aigov_rc_detail: >-
+                  {{ aigov_readiness_llm_workflow }} completed (execution {{ aigov_ao_execution.json.id | default('?') }});
+                  integration {{ aigov_ao_llm_integration }}: cached status
+                  {{ (aigov_rb_integrations.json.resources | default([]) | selectattr('name', 'equalto', aigov_ao_llm_integration)
+                      | map(attribute='validation_status') | first) | default('not found') }}
+                aigov_rc_fix: ""
+          rescue:
+            - name: Record check 8 (the AI step did not answer)
+              ansible.builtin.include_tasks: tasks/readiness_result.yml
+              vars:
+                aigov_rc_check: AI step answers
+                aigov_rc_ok: false
+                aigov_rc_required: true
+                aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+                aigov_rc_fix: >-
+                  Check the LLM integration in automation orchestrator (key, model enabled; runbook RB-10). Without it the
+                  demo shows only the deterministic explanations.
+      rescue:
+        - name: Record checks 6 and 7 (automation orchestrator not reachable)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: automation orchestrator reachable
+            aigov_rc_ok: false
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check automation orchestrator and the AAP credential "AI Governance - Automation Orchestrator".
+
+    # ---- 9. Grafana ---------------------------------------------------------------------------------------------
+    - name: Check 9 - Grafana dashboards
+      vars:
+        aigov_dashboard_files: "{{ query('ansible.builtin.fileglob', aigov_repo_root ~ '/dashboards/json/*.json') | sort }}"
+      block:
+        - name: Read the Grafana route
+          kubernetes.core.k8s_info:
+            api_version: route.openshift.io/v1
+            kind: Route
+            namespace: "{{ aigov_platform_namespace }}"
+            name: grafana
+          register: aigov_grafana_route
+
+        - name: Run every panel query of every dashboard (the Deploy Platform Services check)
+          ansible.builtin.include_tasks: ../platform/tasks/check_dashboards.yml
+
+        - name: Record check 9
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: dashboards
+            aigov_rc_ok: true
+            aigov_rc_required: true
+            aigov_rc_detail: >-
+              {{ aigov_dashboards | length }} dashboards, {{ aigov_panel_queries.results | length }} panel queries, none
+              failed. {{ aigov_headline | dict2items | map(attribute='key') | zip(aigov_headline | dict2items
+              | map(attribute='value')) | map('join', ': ') | join('; ') }}. Open https://{{ aigov_grafana_route.resources[0].spec.host }}
+            aigov_rc_fix: ""
+      rescue:
+        - name: Record check 9 (failed)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: dashboards
+            aigov_rc_ok: false
+            aigov_rc_required: true
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Launch "AI Governance - Deploy Platform Services" (it republishes the dashboards and runs the same check).
+
+    # ---- 10. Change-event activation ----------------------------------------------------------------------------
+    - name: Check 10 - change-event activation
+      block:
+        - name: Resolve the AAP connection
+          ansible.builtin.include_tasks: ../e2e/tasks/aap_connection.yml
+
+        - name: Read the rulebook activation
+          ansible.builtin.uri:
+            url: "{{ aigov_aap_url }}/api/eda/v1/activations/?name={{ aigov_eda_activation | urlencode }}"
+            headers: "{{ aigov_aap_auth_headers }}"
+            url_username: "{{ omit if aigov_aap_auth_headers else aigov_aap_user }}"
+            url_password: "{{ omit if aigov_aap_auth_headers else aigov_aap_password }}"
+            force_basic_auth: "{{ not aigov_aap_auth_headers }}"
+            validate_certs: "{{ aigov_aap_verify }}"
+          register: aigov_rb_act_found
+          no_log: true
+
+        - name: Keep the activation state
+          ansible.builtin.set_fact:
+            aigov_rb_act: >-
+              {{ (aigov_rb_act_found.json.results | default([]) | first | default({}))
+                 | dict2items | selectattr('key', 'in', ['is_enabled', 'status', 'restart_count']) | items2dict }}
+
+        - name: Record check 10
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: change-event activation
+            aigov_rc_ok: "{{ aigov_rb_act.is_enabled | default(false) | bool and aigov_rb_act.status | default('') == 'running' }}"
+            aigov_rc_required: "{{ aigov_event_driven }}"
+            aigov_rc_detail: >-
+              {{ ('enabled ' ~ aigov_rb_act.is_enabled ~ ', ' ~ aigov_rb_act.status | default('?') ~ ', restarts '
+                  ~ aigov_rb_act.restart_count | default('?')) if aigov_rb_act else 'activation not found' }}
+            aigov_rc_fix: >-
+              Automation Decisions > Rulebook Activations > {{ aigov_eda_activation }}: enable it; if it keeps restarting or
+              is missing, follow runbook RB-08.
+      rescue:
+        - name: Record check 10 (could not be read)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: change-event activation
+            aigov_rc_ok: false
+            aigov_rc_required: "{{ aigov_event_driven }}"
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check the AAP credential (aigov_aap_credential) attached to this job template.
+
+    # ---- 11. Change-event queues --------------------------------------------------------------------------------
+    - name: Check 11 - change-event queues
+      block:
+        - name: Read the event plumbing stack
+          amazon.aws.cloudformation_info:
+            stack_name: "{{ aigov_events_stack_name }}"
+            region: "{{ aigov_aws_region }}"
+          register: aigov_rb_events
+
+        - name: Keep the queues and the time window (last 15 minutes)
+          ansible.builtin.set_fact:
+            aigov_rb_outputs: "{{ aigov_rb_events.cloudformation[aigov_events_stack_name].stack_outputs }}"
+            aigov_rb_end: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime(now().timestamp() | int, utc=true) }}"
+            aigov_rb_start: "{{ '%Y-%m-%dT%H:%M:%SZ' | strftime((now().timestamp() | int) - 900, utc=true) }}"
+
+        - name: Count the dead letters
+          mlowcher61.ai_governance.sqs_messages_info:
+            region: "{{ aigov_aws_region }}"
+            queue_url: "{{ aigov_rb_outputs.DeadLetterQueueUrl }}"
+            max_messages: 1
+            wait_seconds: 0
+            visibility_timeout: 1
+          register: aigov_rb_dlq
+
+        # CloudWatch, not the queue itself: reading the queue would count as a receive
+        - name: Read how long the oldest change event has waited
+          mlowcher61.ai_governance.cloudwatch_metric_data_info:
+            region: "{{ aigov_aws_region }}"
+            queries:
+              - id: backlog
+                namespace: AWS/SQS
+                metric_name: ApproximateAgeOfOldestMessage
+                dimensions: {QueueName: "{{ aigov_rb_outputs.QueueUrl | regex_replace('^.*/', '') }}"}
+                stat: Maximum
+                period: 60
+            start_time: "{{ aigov_rb_start }}"
+            end_time: "{{ aigov_rb_end }}"
+          register: aigov_rb_backlog
+
+        - name: Keep the queue figures
+          ansible.builtin.set_fact:
+            aigov_rb_dead: "{{ aigov_rb_dlq.approximate_messages | default(0) | int }}"
+            aigov_rb_wait: >-
+              {{ ((aigov_rb_backlog.results | default([]) | first | default({})).data_values | default([]) | last | default(0)) | int }}
+
+        - name: Record check 11
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: change-event queues
+            aigov_rc_ok: "{{ aigov_rb_dead | int == 0 and aigov_rb_wait | int <= (aigov_readiness_backlog_minutes | int) * 60 }}"
+            aigov_rc_required: "{{ aigov_event_driven }}"
+            aigov_rc_detail: >-
+              {{ aigov_rb_dead }} dead letter(s); the oldest waiting change event is {{ (aigov_rb_wait | int / 60) | int }}
+              minute(s) old
+            aigov_rc_fix: "Dead letters: runbook RB-08 step 4. Events waiting: the activation is not reading the queue (check 10, RB-08)."
+      rescue:
+        - name: Record check 11 (could not be read)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: change-event queues
+            aigov_rc_ok: false
+            aigov_rc_required: "{{ aigov_event_driven }}"
+            aigov_rc_detail: "{{ ansible_failed_task.name | default('?') }}: {{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Check the stack aigov-events (Deploy AWS Event Plumbing) and the AWS bootstrap credential.
+
+    # ---- 12. ServiceNow -----------------------------------------------------------------------------------------
+    - name: Check 12 - ServiceNow
+      block:
+        - name: Check ServiceNow is configured
+          ansible.builtin.assert:
+            that: lookup('ansible.builtin.env', 'SN_HOST') | length > 0
+            fail_msg: not configured (the credential "AI Governance - ServiceNow" has no instance), so notifications are skipped
+            quiet: true
+
+        - name: Read the open governance incidents
+          servicenow.itsm.incident_info:
+            sysparm_query: correlation_idSTARTSWITHaigov-^active=true
+          register: aigov_rb_incidents
+
+        - name: Record check 12
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: ServiceNow
+            aigov_rc_ok: true
+            aigov_rc_required: false
+            aigov_rc_detail: >-
+              reachable; {{ aigov_rb_incidents.records | length }} open governance incident(s){{ ': ' if aigov_rb_incidents.records else '' }}
+              {{- aigov_rb_incidents.records | map(attribute='number') | zip(aigov_rb_incidents.records
+                  | map(attribute='short_description') | map('truncate', 70, true)) | map('join', ' ') | join('; ') }}
+            aigov_rc_fix: ""
+      rescue:
+        - name: Record check 12 (not available)
+          ansible.builtin.include_tasks: tasks/readiness_result.yml
+          vars:
+            aigov_rc_check: ServiceNow
+            aigov_rc_ok: false
+            aigov_rc_required: false
+            aigov_rc_detail: "{{ ansible_failed_result.msg | default('error') }}"
+            aigov_rc_fix: Without ServiceNow, skip the incident in the evidence segment, or fill in the credential "AI Governance - ServiceNow".
+
+    # ---- Report -------------------------------------------------------------------------------------------------
+    - name: Build the artifacts
+      ansible.builtin.set_fact:
+        aigov_out:
+          readiness: "{{ 'not_ready' if aigov_readiness | selectattr('result', 'equalto', 'fail') | list else 'ready' }}"
+          demo_variant: "{{ aigov_demo_variant }}"
+          checks_failed: "{{ aigov_readiness | selectattr('result', 'equalto', 'fail') | list | length }}"
+          checks_warned: "{{ aigov_readiness | selectattr('result', 'equalto', 'warn') | list | length }}"
+          checks: "{{ aigov_readiness }}"
+
+    - name: Check the artifacts against their contract
+      ansible.builtin.assert:
+        that: >-
+          aigov_out | ansible.utils.validate(
+            lookup('ansible.builtin.file', aigov_repo_root ~ '/schemas/bundled/artifacts.v1.json') | from_json
+            | combine({'$ref': '#/$defs/demo_readiness'}), engine='ansible.utils.jsonschema', draft='2020-12') | length == 0
+        fail_msg: "The result does not match schemas/artifacts.v1.json#/$defs/demo_readiness: {{ aigov_out | to_json }}"
+        quiet: true
+
+    - name: Show the readiness report
+      ansible.builtin.debug:
+        msg: >-
+          {{ ['Variant ' ~ aigov_demo_variant ~ ': ' ~ ('READY' if aigov_out.readiness == 'ready' else 'NOT READY')
+              ~ ' (' ~ aigov_out.checks_failed ~ ' failed, ' ~ aigov_out.checks_warned ~ ' warning(s))']
+             + (aigov_readiness | map(attribute='result') | map('upper')
+                | zip(aigov_readiness | map(attribute='check'), aigov_readiness | map(attribute='detail'))
+                | map('join', ' | ') | list)
+             + (aigov_readiness | rejectattr('result', 'equalto', 'pass') | map(attribute='check')
+                | zip(aigov_readiness | rejectattr('result', 'equalto', 'pass') | map(attribute='fix'))
+                | map('join', ': ') | map('regex_replace', '^', 'TO DO ') | list) }}
+
+    - name: Publish the readiness
+      ansible.builtin.set_stats:
+        data: "{{ aigov_out }}"
+        per_host: false
+
+    - name: Fail when the demo is not ready
+      when: aigov_out.readiness == 'not_ready'
+      ansible.builtin.fail:
+        msg: >-
+          Not ready for Variant {{ aigov_demo_variant }}:
+          {{ aigov_readiness | selectattr('result', 'equalto', 'fail') | map(attribute='check') | join(', ') }}.
+          Fix them (TO DO lines above), then run this job again.

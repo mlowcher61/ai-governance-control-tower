@@ -1,0 +1,11 @@
+---
+# Record one demo readiness check (Check Demo Readiness). Inputs: aigov_rc_check (name), aigov_rc_ok (bool),
+# aigov_rc_required (bool: a failure makes the demo not ready; otherwise it is a warning), aigov_rc_detail, aigov_rc_fix
+# (what to do when it is not ok). Appends {check, result: pass | warn | fail, detail, fix} to aigov_readiness.
+- name: "Record the check - {{ aigov_rc_check }}"
+  ansible.builtin.set_fact:
+    aigov_readiness: >-
+      {{ aigov_readiness + [{'check': aigov_rc_check,
+                             'result': 'pass' if aigov_rc_ok | bool else ('fail' if aigov_rc_required | bool else 'warn'),
+                             'detail': (aigov_rc_detail | string)[:600],
+                             'fix': '' if aigov_rc_ok | bool else aigov_rc_fix}] }}
