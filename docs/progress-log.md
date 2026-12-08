@@ -1775,6 +1775,30 @@ every check failing cleanly into its fix. Docs updated: the demo script's setup 
 publish the demo profile, WF-01 for Variant B, check readiness, two manual checks), with Variant B notes naming
 `payments_dispute_assistant`; docs/plan/09 section 7; RB-12; the README demo section; the agenda's presenter note.
 
+## 2026-12-08 - Variant B fallback recording
+
+The user recorded the event-driven demo (Variant B) as the fallback recording from the demo checklist. Before it:
+the demo profile published (job 3702) and **Check Demo Readiness** `READY` with no warnings (jobs 3704, 3716). The
+user recorded the browser and approved in automation orchestrator; Claude made the "developer" change and cued
+each stage from the AAP API. Nobody launched anything between the change and the approval.
+
+| Time (UTC) | Step | Job |
+|---|---|---|
+| 18:37:42 | A "developer" (the bootstrap user) attaches AdministratorAccess to `payments_dispute_assistant` | Set Demo Scenario |
+| 18:37:53 | Process Change Event: `AttachRolePolicy` mapped | 3720 |
+| 18:38:15 | Assess Agents (WF-03): new IAM-001 violation | 3721 |
+| 18:38:53 | WF-03 starts WF-02 | Trigger Remediation Workflows 3722 |
+| 18:40:05 | Plan: route **approval**, remediation `dfa3f476` | 3726 |
+| 18:40:46 | **The user approved in AO** (`decided_by: admin`) | Record Approval Decision 3729 |
+| 18:41:15 | Execute: approved policy attached, AdministratorAccess detached | 3730 |
+| 18:41:58 | Verify: `verified` | 3731 |
+| 18:42:21 | Outcome `remediated` | 3733 |
+
+About **5 minutes** from the change to a verified fix, 41 seconds of them for the decision (the 2026-12-01
+rehearsal took 11 minutes, 6 of them waiting for the decision). Afterwards Reset Demo Environment (workflow job 3734)
+and Check Demo Readiness (job 3739): `NOT READY` with exactly the two failures expected after a demo, agents not
+evaluated and the detection-only profile, so remediation is off again.
+
 ---
 
 ## Open items (2026-11-23)
