@@ -1,0 +1,76 @@
+---
+# AI Governance - Delete Failed Pods (cluster housekeeping; see Check Cluster Health)
+#
+# Deletes the pods in phase Failed in one namespace (aigov_cleanup_namespace, default the AAP namespace "aap"): pods
+# that were evicted or whose containers ended in error, and that nothing restarts. They hold their container logs and
+# writable layers on the node and keep their images from being garbage collected, which matters on a node low on disk.
+# Running, Pending and Succeeded pods are never touched: each pod's phase is checked again just before it is deleted.
+# Deployments and AAP keep working: a Deployment's failed pod has already been replaced, and AAP no longer uses a
+# finished job's pod.
+#
+# Credential: "OpenShift or Kubernetes API Bearer Token" (aigov_openshift_credential).
+# Artifacts: namespace, failed_pods_found, failed_pods_deleted, by_owner.
+- name: AI Governance - delete failed pods
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_cleanup_namespace: aap
+  tasks:
+    - name: Check the inputs and the OpenShift credential
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | length > 0
+          - aigov_cleanup_namespace is match('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+          - aigov_cleanup_namespace not in ['default', 'kube-system'] and not aigov_cleanup_namespace.startswith('openshift')
+        fail_msg: >-
+          Attach the OpenShift credential and set aigov_cleanup_namespace to an application namespace (not default,
+          kube-system or openshift-*).
+        quiet: true
+
+    - name: Find the failed pods
+      kubernetes.core.k8s_info:
+        kind: Pod
+        namespace: "{{ aigov_cleanup_namespace }}"
+        field_selectors:
+          - status.phase=Failed
+      register: aigov_failed
+
+    - name: Keep only pods that are still Failed
+      ansible.builtin.set_fact:
+        aigov_failed_pods: "{{ aigov_failed.resources | selectattr('status.phase', 'equalto', 'Failed') | list }}"
+
+    - name: Delete each failed pod
+      kubernetes.core.k8s:
+        state: absent
+        kind: Pod
+        namespace: "{{ aigov_cleanup_namespace }}"
+        name: "{{ item.metadata.name }}"
+      loop: "{{ aigov_failed_pods }}"
+      loop_control:
+        label: "{{ item.metadata.name }} ({{ item.status.reason | default('Failed') }})"
+      register: aigov_deleted
+
+    - name: Summarize the deletion
+      ansible.builtin.set_fact:
+        aigov_cleanup:
+          namespace: "{{ aigov_cleanup_namespace }}"
+          failed_pods_found: "{{ aigov_failed_pods | length }}"
+          failed_pods_deleted: "{{ aigov_deleted.results | default([]) | selectattr('changed') | list | length }}"
+          by_owner: >-
+            {%- set c = {} -%}
+            {%- for p in aigov_failed_pods -%}
+            {%- set o = ((p.metadata.ownerReferences | default([]) | first | default({})).name | default(p.metadata.name))
+                        | regex_replace('-[a-z0-9]{8,10}$', '') -%}
+            {%- set _ = c.update({o: c.get(o, 0) + 1}) -%}
+            {%- endfor -%}
+            {{ c }}
+
+    - name: Show the deletion
+      ansible.builtin.debug:
+        var: aigov_cleanup
+
+    - name: Publish the deletion
+      ansible.builtin.set_stats:
+        data: "{{ aigov_cleanup }}"
+        per_host: false

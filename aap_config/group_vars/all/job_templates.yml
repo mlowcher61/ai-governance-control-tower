@@ -539,6 +539,17 @@ aigov_remediation_templates:
 # T0.06: governance platform services on OpenShift. Needs an existing AAP credential of type
 # "OpenShift or Kubernetes API Bearer Token" (aigov_openshift_credential).
 aigov_platform_templates:
+  - name: AI Governance - Delete Failed Pods
+    description: "Housekeeping: deletes pods in phase Failed (evicted or crashed, nothing restarts them) in one namespace, default aap"
+    playbook: playbooks/platform/delete_failed_pods.yml
+    credentials:
+      - "{{ aigov_openshift_credential }}"
+    ask_variables_on_launch: true
+    timeout: 900
+    extra_vars:
+      aigov_cleanup_namespace: aap
+    <<: *aigov_jt_defaults
+
   - name: AI Governance - Check Cluster Health
     description: "Read-only: OpenShift version and updates, node pressure and free disk, node and AAP-namespace warnings, AAP pod restarts"
     playbook: playbooks/platform/cluster_health.yml

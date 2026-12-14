@@ -25,7 +25,7 @@ describes the system **as built** and follows the same template:
 retrieve container logs"): AAP lost the job pod, not the playbook. Launch **AI Governance - Check Cluster Health**
 (read-only). It reports node pressure and free disk, warning events (evictions, image garbage collection) and AAP pods
 that restarted, which usually names the cause. Short, frequent jobs such as Export Governance Traces show it first.
-On a single-node cluster, a node low on disk evicts job pods: free disk space on the node.
+On a single-node cluster, a node low on disk evicts job pods: free disk space on the node. **AI Governance - Delete Failed Pods** removes the evicted and crashed pods in a namespace (default `aap`), which still hold disk space and keep their images from being cleaned up.
 
 ## Conventions
 
