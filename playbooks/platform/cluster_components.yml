@@ -1,0 +1,271 @@
+---
+# AI Governance - Demo Cluster Components (housekeeping for a single-node demo cluster low on disk; see Check Cluster
+# Health and docs/runbooks/README.md)
+#
+# Three optional products take the most node disk on a single-node demo cluster: the AAP Lightspeed chatbot, the AAP
+# portal (Red Hat Developer Hub) and OpenShift Virtualization.
+#
+#   aigov_cluster_action: inspect (default)  read-only: for each component, whether it is installed, how (custom
+#                                            resources, operator subscription, namespace) and whether it is in use
+#                                            (virtual machines, portal pods).
+#   aigov_cluster_action: remove             removes the components in aigov_cluster_remove, in the order the products
+#                                            document: the instance first (its operator tears it down), then the
+#                                            operator. Needs aigov_cluster_confirm: "remove components". Refuses to
+#                                            remove OpenShift Virtualization while a virtual machine exists.
+#
+# Credential: "OpenShift or Kubernetes API Bearer Token" (cluster administrator). Artifacts: cluster_components.
+- name: AI Governance - demo cluster components
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_cluster_action: inspect
+    aigov_cluster_confirm: ""
+    aigov_cluster_remove: [lightspeed_chatbot, aap_portal, virtualization]
+    aigov_aap_namespace: aap
+    aigov_portal_namespace: aap-portal
+    aigov_cnv_namespace: openshift-cnv
+    aigov_components: {}
+  tasks:
+    - name: Check the inputs and the OpenShift credential
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | length > 0
+          - aigov_cluster_action in ['inspect', 'remove']
+          - aigov_cluster_action == 'inspect' or aigov_cluster_confirm == 'remove components'
+          - aigov_cluster_remove | difference(['lightspeed_chatbot', 'aap_portal', 'virtualization']) | length == 0
+        fail_msg: >-
+          Attach the OpenShift credential. aigov_cluster_action is inspect or remove; remove also needs
+          aigov_cluster_confirm: "remove components". aigov_cluster_remove lists lightspeed_chatbot, aap_portal,
+          virtualization.
+        quiet: true
+
+    # ---- Inspect -------------------------------------------------------------------------------------------------
+    - name: Read the operator subscriptions
+      kubernetes.core.k8s_info:
+        api_version: operators.coreos.com/v1alpha1
+        kind: Subscription
+      register: aigov_subs
+
+    - name: Keep the relevant subscriptions
+      ansible.builtin.set_fact:
+        aigov_rel_subs: >-
+          {%- set out = [] -%}
+          {%- for s in aigov_subs.resources
+                if (s.spec.name | default('')) is search('lightspeed|rhdh|developer-hub|backstage|kubevirt|ansible-automation-platform') -%}
+          {%- set _ = out.append({'namespace': s.metadata.namespace, 'name': s.metadata.name, 'package': s.spec.name,
+                                  'csv': s.status.installedCSV | default(s.status.currentCSV | default(''))}) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: Lightspeed - read the AAP instances
+      kubernetes.core.k8s_info:
+        api_version: aap.ansible.com/v1alpha1
+        kind: AnsibleAutomationPlatform
+        namespace: "{{ aigov_aap_namespace }}"
+      register: aigov_aap_crs
+      failed_when: false
+
+    - name: Lightspeed - read the Lightspeed instances
+      kubernetes.core.k8s_info:
+        api_version: lightspeed.ansible.com/v1alpha1
+        kind: AnsibleLightspeed
+      register: aigov_ls_crs
+      failed_when: false
+
+    - name: Lightspeed - read the Lightspeed deployments
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ aigov_aap_namespace }}"
+      register: aigov_aap_deploys
+
+    - name: Portal - read what runs in the portal namespace
+      kubernetes.core.k8s_info:
+        kind: "{{ item }}"
+        namespace: "{{ aigov_portal_namespace }}"
+      loop: [Deployment, StatefulSet, PersistentVolumeClaim, Secret, Route]
+      register: aigov_portal_objs
+      failed_when: false
+
+    - name: Portal - read Developer Hub (Backstage) instances
+      kubernetes.core.k8s_info:
+        api_version: "rhdh.redhat.com/{{ item }}"
+        kind: Backstage
+      loop: [v1alpha3, v1alpha2]
+      register: aigov_backstage
+      failed_when: false
+
+    - name: Virtualization - read the HyperConverged instances
+      kubernetes.core.k8s_info:
+        api_version: hco.kubevirt.io/v1beta1
+        kind: HyperConverged
+      register: aigov_hco
+      failed_when: false
+
+    - name: Virtualization - read the virtual machines, their instances and data volumes
+      kubernetes.core.k8s_info:
+        api_version: "{{ item.api }}"
+        kind: "{{ item.kind }}"
+      loop:
+        - {api: kubevirt.io/v1, kind: VirtualMachine}
+        - {api: kubevirt.io/v1, kind: VirtualMachineInstance}
+        - {api: cdi.kubevirt.io/v1beta1, kind: DataVolume}
+      loop_control:
+        label: "{{ item.kind }}"
+      register: aigov_vms
+      failed_when: false
+
+    - name: Summarize the components
+      vars:
+        aigov_portal_list: >-
+          {{ dict(aigov_portal_objs.results | map(attribute='item')
+                  | zip(aigov_portal_objs.results | map(attribute='resources', default=[]))) }}
+        aigov_vm_list: "{{ dict(aigov_vms.results | map(attribute='item.kind') | zip(aigov_vms.results | map(attribute='resources', default=[]))) }}"
+        aigov_aap_cr: "{{ aigov_aap_crs.resources | default([]) | first | default({}) }}"
+      ansible.builtin.set_fact:
+        aigov_components:
+          lightspeed_chatbot:
+            aap_instance: "{{ aigov_aap_cr.metadata.name | default('none') }}"
+            aap_spec_lightspeed: "{{ (aigov_aap_cr.spec | default({})).lightspeed | default('not set') }}"
+            lightspeed_instances: >-
+              {{ aigov_ls_crs.resources | default([]) | map(attribute='metadata') | map(attribute='namespace')
+                 | zip(aigov_ls_crs.resources | default([]) | map(attribute='metadata') | map(attribute='name')) | map('join', '/') | list }}
+            deployments: >-
+              {{ aigov_aap_deploys.resources | map(attribute='metadata.name') | select('search', 'lightspeed') | list }}
+          aap_portal:
+            deployments: "{{ aigov_portal_list.Deployment | default([]) | map(attribute='metadata.name') | list }}"
+            statefulsets: "{{ aigov_portal_list.StatefulSet | default([]) | map(attribute='metadata.name') | list }}"
+            claims: "{{ aigov_portal_list.PersistentVolumeClaim | default([]) | map(attribute='metadata.name') | list }}"
+            routes: "{{ aigov_portal_list.Route | default([]) | map(attribute='spec.host') | list }}"
+            helm_releases: >-
+              {{ aigov_portal_list.Secret | default([]) | selectattr('type', 'equalto', 'helm.sh/release.v1')
+                 | map(attribute='metadata.labels.name', default='?') | unique | list }}
+            backstage_instances: >-
+              {{ aigov_backstage.results | map(attribute='resources', default=[]) | flatten | map(attribute='metadata')
+                 | map(attribute='namespace') | list }}
+          virtualization:
+            hyperconverged: >-
+              {{ aigov_hco.resources | default([]) | map(attribute='metadata') | map(attribute='namespace')
+                 | zip(aigov_hco.resources | default([]) | map(attribute='metadata') | map(attribute='name')) | map('join', '/') | list }}
+            virtual_machines: >-
+              {{ aigov_vm_list.VirtualMachine | default([]) | map(attribute='metadata') | map(attribute='namespace')
+                 | zip(aigov_vm_list.VirtualMachine | default([]) | map(attribute='metadata') | map(attribute='name')) | map('join', '/') | list }}
+            running_vm_instances: "{{ aigov_vm_list.VirtualMachineInstance | default([]) | length }}"
+            data_volumes: "{{ aigov_vm_list.DataVolume | default([]) | length }}"
+          subscriptions: "{{ aigov_rel_subs }}"
+
+    - name: Show the components
+      ansible.builtin.debug:
+        var: aigov_components
+
+    # ---- Remove --------------------------------------------------------------------------------------------------
+    - name: Remove the components
+      when: aigov_cluster_action == 'remove'
+      block:
+        - name: Refuse to remove OpenShift Virtualization while virtual machines exist
+          when: "'virtualization' in aigov_cluster_remove"
+          ansible.builtin.assert:
+            that:
+              - aigov_components.virtualization.virtual_machines | length == 0
+              - aigov_components.virtualization.running_vm_instances | int == 0
+            fail_msg: >-
+              Virtual machines exist ({{ aigov_components.virtualization.virtual_machines }}): removing OpenShift
+              Virtualization would delete them. Nothing was removed.
+            quiet: true
+
+        # Lightspeed: the AAP operator owns the Lightspeed instance; disabling it in the AAP instance removes it
+        - name: Lightspeed - disable Lightspeed in the AAP instance
+          when:
+            - "'lightspeed_chatbot' in aigov_cluster_remove"
+            - aigov_components.lightspeed_chatbot.aap_instance != 'none'
+          kubernetes.core.k8s:
+            state: patched
+            api_version: aap.ansible.com/v1alpha1
+            kind: AnsibleAutomationPlatform
+            namespace: "{{ aigov_aap_namespace }}"
+            name: "{{ aigov_components.lightspeed_chatbot.aap_instance }}"
+            definition:
+              spec:
+                lightspeed:
+                  disabled: true
+
+        - name: Lightspeed - wait until its deployments are gone
+          when: "'lightspeed_chatbot' in aigov_cluster_remove"
+          kubernetes.core.k8s_info:
+            kind: Deployment
+            namespace: "{{ aigov_aap_namespace }}"
+          register: aigov_ls_left
+          until: aigov_ls_left.resources | map(attribute='metadata.name') | select('search', 'lightspeed-(chatbot|api)') | list | length == 0
+          retries: 30
+          delay: 20
+          failed_when: false
+
+        # Portal: the instance, then the namespace (with its claims)
+        - name: Portal - delete Developer Hub instances
+          when: "'aap_portal' in aigov_cluster_remove"
+          kubernetes.core.k8s:
+            state: absent
+            api_version: "rhdh.redhat.com/{{ item.0.item }}"
+            kind: Backstage
+            namespace: "{{ item.1.metadata.namespace }}"
+            name: "{{ item.1.metadata.name }}"
+            wait: true
+            wait_timeout: 300
+          loop: "{{ aigov_backstage.results | selectattr('resources', 'defined') | subelements('resources') }}"
+          loop_control:
+            label: "{{ item.1.metadata.namespace }}/{{ item.1.metadata.name }}"
+
+        - name: Portal - delete the portal namespace
+          when: "'aap_portal' in aigov_cluster_remove"
+          kubernetes.core.k8s:
+            state: absent
+            kind: Namespace
+            name: "{{ aigov_portal_namespace }}"
+            wait: true
+            wait_timeout: 600
+
+        # Virtualization (documented order): the HyperConverged instance, then the subscription and the CSV, then
+        # the namespace
+        - name: Virtualization - delete the HyperConverged instance
+          when: "'virtualization' in aigov_cluster_remove"
+          kubernetes.core.k8s:
+            state: absent
+            api_version: hco.kubevirt.io/v1beta1
+            kind: HyperConverged
+            namespace: "{{ item.split('/')[0] }}"
+            name: "{{ item.split('/')[1] }}"
+            wait: true
+            wait_timeout: 900
+          loop: "{{ aigov_components.virtualization.hyperconverged }}"
+
+        - name: Virtualization - delete the operator subscription and its CSV
+          when:
+            - "'virtualization' in aigov_cluster_remove"
+            - item.0 == 'Subscription' or item.1.csv | length > 0
+          kubernetes.core.k8s:
+            state: absent
+            api_version: operators.coreos.com/v1alpha1
+            kind: "{{ item.0 }}"
+            namespace: "{{ item.1.namespace }}"
+            name: "{{ item.1.name if item.0 == 'Subscription' else item.1.csv }}"
+          loop: >-
+            {{ ['Subscription', 'ClusterServiceVersion']
+               | product(aigov_rel_subs | selectattr('package', 'search', 'kubevirt') | list) | list }}
+          loop_control:
+            label: "{{ item.0 }} {{ item.1.namespace }}/{{ item.1.name }}"
+
+        - name: Virtualization - delete the namespace
+          when: "'virtualization' in aigov_cluster_remove"
+          kubernetes.core.k8s:
+            state: absent
+            kind: Namespace
+            name: "{{ aigov_cnv_namespace }}"
+            wait: true
+            wait_timeout: 900
+
+    - name: Publish the components
+      ansible.builtin.set_stats:
+        data:
+          cluster_action: "{{ aigov_cluster_action }}"
+          cluster_components: "{{ aigov_components }}"
+        per_host: false
