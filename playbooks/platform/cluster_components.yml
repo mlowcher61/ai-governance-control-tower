@@ -10,7 +10,8 @@
 #                                            (virtual machines, portal pods).
 #   aigov_cluster_action: remove             removes the components in aigov_cluster_remove, in the order the products
 #                                            document: the instance first (its operator tears it down), then the
-#                                            operator. Needs aigov_cluster_confirm: "remove components". Refuses to
+#                                            operator. For Lightspeed only the chatbot is removed (the code assistant
+#                                            stays). Needs aigov_cluster_confirm: "remove components". Refuses to
 #                                            remove OpenShift Virtualization while a virtual machine exists.
 #
 # Credential: "OpenShift or Kubernetes API Bearer Token" (cluster administrator). Artifacts: cluster_components.
@@ -173,13 +174,16 @@
               Virtualization would delete them. Nothing was removed.
             quiet: true
 
-        # Lightspeed: the AAP operator owns the Lightspeed instance; disabling it in the AAP instance removes it
-        - name: Lightspeed - disable Lightspeed in the AAP instance
+        # Lightspeed chatbot only: the AAP operator deploys the chatbot while the AAP instance names its configuration
+        # (spec.lightspeed.chatbot_config_secret_name); removing that setting removes the chatbot and keeps the rest of
+        # Lightspeed (the code assistant API). A merge patch with null deletes the field.
+        - name: Lightspeed - stop deploying the chatbot (keep the rest of Lightspeed)
           when:
             - "'lightspeed_chatbot' in aigov_cluster_remove"
             - aigov_components.lightspeed_chatbot.aap_instance != 'none'
           kubernetes.core.k8s:
             state: patched
+            merge_type: merge
             api_version: aap.ansible.com/v1alpha1
             kind: AnsibleAutomationPlatform
             namespace: "{{ aigov_aap_namespace }}"
@@ -187,15 +191,15 @@
             definition:
               spec:
                 lightspeed:
-                  disabled: true
+                  chatbot_config_secret_name: null
 
-        - name: Lightspeed - wait until its deployments are gone
+        - name: Lightspeed - wait until the chatbot deployment is gone (reported, not failed, if it stays)
           when: "'lightspeed_chatbot' in aigov_cluster_remove"
           kubernetes.core.k8s_info:
             kind: Deployment
             namespace: "{{ aigov_aap_namespace }}"
           register: aigov_ls_left
-          until: aigov_ls_left.resources | map(attribute='metadata.name') | select('search', 'lightspeed-(chatbot|api)') | list | length == 0
+          until: aigov_ls_left.resources | map(attribute='metadata.name') | select('search', 'lightspeed-chatbot') | list | length == 0
           retries: 30
           delay: 20
           failed_when: false
@@ -262,6 +266,36 @@
             name: "{{ aigov_cnv_namespace }}"
             wait: true
             wait_timeout: 900
+
+    - name: Read what is left after the removal
+      when: aigov_cluster_action == 'remove'
+      kubernetes.core.k8s_info:
+        kind: "{{ item.kind }}"
+        namespace: "{{ item.namespace | default(omit) }}"
+        name: "{{ item.name | default(omit) }}"
+      loop:
+        - {kind: Deployment, namespace: "{{ aigov_aap_namespace }}"}
+        - {kind: Namespace, name: "{{ aigov_portal_namespace }}"}
+        - {kind: Namespace, name: "{{ aigov_cnv_namespace }}"}
+      loop_control:
+        label: "{{ item.kind }} {{ item.namespace | default(item.name) }}"
+      register: aigov_left
+
+    - name: Report what is left
+      when: aigov_cluster_action == 'remove'
+      ansible.builtin.set_fact:
+        aigov_components: >-
+          {{ aigov_components | combine({'after_removal': {
+               'lightspeed_deployments': aigov_left.results[0].resources | map(attribute='metadata.name') | select('search', 'lightspeed') | list,
+               'portal_namespace': 'still present (' ~ (aigov_left.results[1].resources | first).status.phase ~ ')'
+                                   if aigov_left.results[1].resources else 'gone',
+               'virtualization_namespace': 'still present (' ~ (aigov_left.results[2].resources | first).status.phase ~ ')'
+                                           if aigov_left.results[2].resources else 'gone'}}) }}
+
+    - name: Show the result
+      when: aigov_cluster_action == 'remove'
+      ansible.builtin.debug:
+        var: aigov_components.after_removal
 
     - name: Publish the components
       ansible.builtin.set_stats:
