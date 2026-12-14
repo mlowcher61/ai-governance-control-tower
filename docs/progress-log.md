@@ -1799,7 +1799,7 @@ rehearsal took 11 minutes, 6 of them waiting for the decision). Afterwards Reset
 and Check Demo Readiness (job 3739): `NOT READY` with exactly the two failures expected after a demo, agents not
 evaluated and the detection-only profile, so remediation is off again.
 
-## 2026-12-14 - Export Governance Traces ends in Error: the cluster node is low on disk
+## 2026-12-14 - Export Governance Traces ends in Error: the cluster node was low on disk (fixed)
 
 Since 2026-12-12 about 15:10 UTC, about 80% of the **Export Governance Traces** runs (every 15 minutes) ended in
 `Error` ("Unexpected empty line encountered during worker stream", "unable to retrieve container logs for cri-o://").
@@ -1825,7 +1825,27 @@ The fix is on the cluster (free disk on the node), not in this repository. **Del
 job, `playbooks/platform/delete_failed_pods.yml`) removed **764 failed pods** from the `aap` namespace (jobs 5279,
 which hit its 15-minute limit after 760, and 5285). Free disk rose from 17.9% to 20.8% (job 5290), still too close to
 the kubelet's threshold of about 16 GB on a filesystem of about 107 GB: evictions continued (job pods 5286 and 5288 at
-17:27 UTC). What fills the disk is not yet known.
+17:27 UTC).
+
+**Where the disk went** (Check Cluster Health now reports it, job 5308): of 91 GB used, at least 55 GB were container
+images (the kubelet could remove none: nearly all in use), 10 GB pods' ephemeral storage, about 26 GB the system and
+the rest; every volume claim is on external Ceph, not on the node. This project's share was small (about 2-3 GB of
+images, 0.6 GB Grafana scratch space). The single node simply ran too many products for its 107 GB disk.
+
+**By the user's decision, three optional products were removed** with the new housekeeping job **Demo Cluster
+Components** (`playbooks/platform/cluster_components.yml`: inspect by default, removal behind a confirmation, refuses
+OpenShift Virtualization while a virtual machine exists). The inspection (job 5315) found no virtual machines, the
+portal installed as the Helm release `rhaap-portal`, and the chatbot configured on the AAP instance. Removed (jobs
+5318, 5322, 5327): **OpenShift Virtualization** (HyperConverged instance, operator, namespace), the **AAP portal**
+(Developer Hub; namespace `aap-portal` with its database), and the **Lightspeed chatbot** only (the Lightspeed code
+assistant stays). Found and handled: removing `chatbot_config_secret_name` from the AAP instance does not delete the
+chatbot; the setting had to be cleared on the Lightspeed instance too and the leftover deployment deleted (not
+recreated within 2 minutes).
+
+**Result** (job 5331, 20:15 UTC): free disk **25.6%** (27.4 GB; was 14.7%), no disk pressure, no eviction since
+19:41 UTC, and every job since has succeeded: Export Governance Traces in 11 seconds (74 seconds before the
+evictions), Check Cluster Health in 22 seconds (5.5 minutes under pressure). The chatbot's 5.1 GB image is still on
+the node; the kubelet removes unused images only above 85% use, so it stays until the space is needed.
 
 ---
 
