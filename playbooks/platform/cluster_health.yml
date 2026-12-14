@@ -8,11 +8,13 @@
 #   * each node: Ready, DiskPressure, MemoryPressure, PIDPressure, kubelet and CRI-O versions;
 #   * each node's free disk on the node filesystem (container logs) and the image filesystem (kubelet stats summary);
 #   * warning events about nodes (disk, image or container garbage collection, evictions);
-#   * warning events and pods with restarts or kills in the AAP namespace (aigov_aap_namespace, where job pods run).
+#   * warning events and pods with restarts or kills in the AAP namespace (aigov_aap_namespace, where job pods run);
+#   * what uses each node's disk: images (the largest), the pods using the most ephemeral storage (logs, writable
+#     layers, emptyDir) and the largest volumes, with the storage behind each claim (node disk or other).
 # A section the credential may not read is reported as such, not failed.
 #
 # Credential: "OpenShift or Kubernetes API Bearer Token" (aigov_openshift_credential).
-# Artifacts: cluster_version, last_update, nodes, node_warnings, aap_warnings, aap_pod_problems.
+# Artifacts: cluster_version, last_update, nodes, disk_usage, node_warnings, aap_warnings, aap_pod_problems.
 - name: AI Governance - check the cluster health
   hosts: localhost
   connection: local
@@ -103,6 +105,61 @@
                     'image_fs_free_percent': ((100 * ifs.availableBytes / ifs.capacityBytes) | round(1)) if ifs.capacityBytes | default(0) > 0 else 'n/a'}) -%}
               {%- endfor -%}
               {{ aigov_health | combine({'nodes': out}) }}
+        - name: Read the persistent volumes (which storage is behind each claim)
+          kubernetes.core.k8s_info:
+            kind: PersistentVolume
+          register: aigov_pvs
+          failed_when: false
+
+        - name: Work out what uses each node's disk
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {%- set gb = 1000000000 -%}
+              {%- set pvmap = {} -%}
+              {%- for pv in aigov_pvs.resources | default([]) if pv.spec.claimRef is defined -%}
+              {%- set backend = ('csi ' ~ pv.spec.csi.driver) if pv.spec.csi is defined
+                                else (('hostPath ' ~ pv.spec.hostPath.path) if pv.spec.hostPath is defined
+                                else (('local ' ~ pv.spec.local.path) if pv.spec.local is defined else 'other')) -%}
+              {%- set _ = pvmap.update({pv.spec.claimRef.namespace ~ '/' ~ pv.spec.claimRef.name:
+                                        backend ~ ', class ' ~ (pv.spec.storageClassName | default('-', true))}) -%}
+              {%- endfor -%}
+              {%- set usage = [] -%}
+              {%- for st in aigov_stats.results if (st.json | default({})).node is defined -%}
+              {%- set n = aigov_nodes.resources | selectattr('metadata.name', 'equalto', st.item.metadata.name) | first -%}
+              {%- set imgs = n.status.images | default([]) -%}
+              {%- set top_images = [] -%}
+              {%- for i in (imgs | sort(attribute='sizeBytes', reverse=true))[:10] -%}
+              {%- set nm = i.names | default(['?']) | reject('search', '@sha256:') | first | default((i.names | default(['?']))[0]) -%}
+              {%- set _ = top_images.append({'image': nm, 'gb': (i.sizeBytes | default(0) / gb) | round(2)}) -%}
+              {%- endfor -%}
+              {%- set pods = [] -%}
+              {%- set vols = {} -%}
+              {%- for p in st.json.pods | default([]) -%}
+              {%- set _ = pods.append({'pod': p.podRef.namespace ~ '/' ~ p.podRef.name,
+                                       'gb': (((p['ephemeral-storage'] | default({})).usedBytes | default(0)) / gb) | round(2)}) -%}
+              {%- for v in p.volume | default([]) if v.usedBytes | default(0) > 0 and v.pvcRef is defined -%}
+              {%- set key = v.pvcRef.namespace ~ '/' ~ v.pvcRef.name -%}
+              {%- set _ = vols.update({key: {'claim': key, 'storage': pvmap.get(key, 'unknown'),
+                                             'gb': [vols.get(key, {}).get('gb', 0), (v.usedBytes / gb) | round(2)] | max}}) -%}
+              {%- endfor -%}
+              {%- endfor -%}
+              {%- set fs = st.json.node.fs | default({}) -%}
+              {%- set ifs = (st.json.node.runtime | default({})).imageFs | default({}) -%}
+              {%- set _ = usage.append({
+                    'node': n.metadata.name,
+                    'fs_capacity_gb': (fs.capacityBytes | default(0) / gb) | round(1),
+                    'fs_used_gb': (fs.usedBytes | default(0) / gb) | round(1),
+                    'fs_available_gb': (fs.availableBytes | default(0) / gb) | round(1),
+                    'image_fs_used_gb': (ifs.usedBytes | default(0) / gb) | round(1),
+                    'images_on_node': imgs | length,
+                    'images_listed_gb': ((imgs | map(attribute='sizeBytes') | sum) / gb) | round(1),
+                    'top_images': top_images,
+                    'pods_ephemeral_total_gb': ((pods | map(attribute='gb') | sum)) | round(1),
+                    'top_pods_ephemeral': (pods | sort(attribute='gb', reverse=true))[:10],
+                    'claims_total_gb': ((vols.values() | map(attribute='gb') | sum)) | round(1),
+                    'top_claims': (vols.values() | sort(attribute='gb', reverse=true))[:12]}) -%}
+              {%- endfor -%}
+              {{ aigov_health | combine({'disk_usage': usage}) }}
       rescue:
         - name: Note the nodes could not be read
           ansible.builtin.set_fact:
@@ -125,7 +182,7 @@
               {%- for e in aigov_node_events.resources -%}
               {%- set _ = ev.append({'time': e.lastTimestamp or e.eventTime or e.firstTimestamp or '',
                                      'node': e.involvedObject.name | default(''), 'reason': e.reason | default(''),
-                                     'count': e.count | default(1, true), 'message': (e.message | default('', true))[:200]}) -%}
+                                     'count': e.count | default(1, true), 'message': (e.message | default('', true))[:400]}) -%}
               {%- endfor -%}
               {{ aigov_health | combine({'node_warnings': (ev | sort(attribute='time', reverse=true))[:aigov_events_shown | int]}) }}
       rescue:
@@ -167,7 +224,7 @@
               {%- for e in aigov_aap_events.resources -%}
               {%- set _ = ev.append({'time': e.lastTimestamp or e.eventTime or e.firstTimestamp or '',
                                      'object': e.involvedObject.name | default(''), 'reason': e.reason | default(''),
-                                     'count': e.count | default(1, true), 'message': (e.message | default('', true))[:200]}) -%}
+                                     'count': e.count | default(1, true), 'message': (e.message | default('', true))[:400]}) -%}
               {%- endfor -%}
               {{ aigov_health | combine({'aap_warnings': (ev | sort(attribute='time', reverse=true))[:aigov_events_shown | int],
                                          'aap_pod_problems': probs}) }}
@@ -184,6 +241,7 @@
           cluster_version: "{{ aigov_health.cluster_version }}"
           last_update: "{{ aigov_health.last_update }}"
           nodes: "{{ aigov_health.nodes }}"
+          disk_usage: "{{ aigov_health.disk_usage | default('not readable') }}"
           nodes_low_on_disk: >-
             {{ aigov_health.nodes | selectattr('node_fs_free_percent', 'number') | selectattr('node_fs_free_percent', 'lt', aigov_disk_warn_percent | float)
                | map(attribute='name') | list
