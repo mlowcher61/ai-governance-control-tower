@@ -21,6 +21,12 @@ describes the system **as built** and follows the same template:
 | [RB-11 Database backup and restore](RB-11-database-backup-and-restore.md) | Backups, restore drills, or recovering the governance database |
 | [RB-12 Reset the demo environment](RB-12-reset-demo-environment.md) | Before or after a customer demo |
 
+**Jobs end in `Error` instead of `Failed`** ("Unexpected empty line encountered during worker stream", "unable to
+retrieve container logs"): AAP lost the job pod, not the playbook. Launch **AI Governance - Check Cluster Health**
+(read-only). It reports node pressure and free disk, warning events (evictions, image garbage collection) and AAP pods
+that restarted, which usually names the cause. Short, frequent jobs such as Export Governance Traces show it first.
+On a single-node cluster, a node low on disk evicts job pods: free disk space on the node.
+
 ## Conventions
 
 - **"Launch *Name*"** means: in Ansible Automation Platform, **Automation Execution → Templates → AI Governance -

@@ -1799,6 +1799,30 @@ rehearsal took 11 minutes, 6 of them waiting for the decision). Afterwards Reset
 and Check Demo Readiness (job 3739): `NOT READY` with exactly the two failures expected after a demo, agents not
 evaluated and the detection-only profile, so remediation is off again.
 
+## 2026-12-14 - Export Governance Traces ends in Error: the cluster node is low on disk
+
+Since 2026-12-12 about 15:10 UTC, about 80% of the **Export Governance Traces** runs (every 15 minutes) ended in
+`Error` ("Unexpected empty line encountered during worker stream", "unable to retrieve container logs for cri-o://").
+Not the playbook: its work takes 2-4 seconds, the errors came at random points (some before any task), errored runs
+often reached the last task, and no traces were lost (nothing was waiting to be exported). Nothing changed in AAP (no
+activity-stream changes; the instance groups unchanged since 2026-11-18; the controller healthy). Other jobs were
+rarely hit because they run less often and longer.
+
+New read-only job **AI Governance - Check Cluster Health** (`playbooks/platform/cluster_health.yml`, OpenShift
+credential). Its first run was itself evicted (job 5270); the second got through after 5.5 minutes waiting to be
+scheduled (job 5272) and showed the cause:
+
+- mk6hb is a **single node** (control plane and worker), OpenShift 4.20.46, unchanged since 2026-11-18;
+- its filesystem has **17.9% free**; the kubelet's eviction threshold is about 16 GB and the node hovers below it:
+  `EvictionThresholdMet: Attempting to reclaim ephemeral-storage` 793 times, and image garbage collection fails
+  ("only found 0 bytes eligible to free");
+- AAP job pods are **evicted** (the errored jobs 5266 and 5270: "The node was low on resource: ephemeral-storage") or
+  wait unschedulable behind the `disk-pressure` taint;
+- the AAP **Lightspeed chatbot** (`aap-lightspeed-chatbot-api`) is in an evict-and-recreate loop: 122 of the 130
+  failed pods in the `aap` namespace are its.
+
+The fix is on the cluster (free disk on the node), not in this repository.
+
 ---
 
 ## Open items (2026-11-23)
