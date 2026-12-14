@@ -204,6 +204,56 @@
           delay: 20
           failed_when: false
 
+        # The AAP operator stops managing the chatbot but does not delete it: clear the setting on the Lightspeed
+        # instance too, then delete the leftover chatbot deployment, and check it is not recreated
+        - name: Lightspeed - read the Lightspeed instances again
+          when: "'lightspeed_chatbot' in aigov_cluster_remove"
+          kubernetes.core.k8s_info:
+            api_version: lightspeed.ansible.com/v1alpha1
+            kind: AnsibleLightspeed
+          register: aigov_ls_now
+          failed_when: false
+
+        - name: Lightspeed - clear the chatbot setting on the Lightspeed instance
+          when:
+            - "'lightspeed_chatbot' in aigov_cluster_remove"
+            - (item.spec | default({})).chatbot_config_secret_name is defined
+          kubernetes.core.k8s:
+            state: patched
+            merge_type: merge
+            api_version: lightspeed.ansible.com/v1alpha1
+            kind: AnsibleLightspeed
+            namespace: "{{ item.metadata.namespace }}"
+            name: "{{ item.metadata.name }}"
+            definition:
+              spec:
+                chatbot_config_secret_name: null
+          loop: "{{ aigov_ls_now.resources | default([]) }}"
+          loop_control:
+            label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+
+        - name: Lightspeed - delete the leftover chatbot deployment
+          when: "'lightspeed_chatbot' in aigov_cluster_remove"
+          kubernetes.core.k8s:
+            state: absent
+            kind: Deployment
+            namespace: "{{ aigov_aap_namespace }}"
+            name: "{{ item }}"
+            wait: true
+            wait_timeout: 120
+          loop: "{{ aigov_ls_left.resources | default([]) | map(attribute='metadata.name') | select('search', 'lightspeed-chatbot') | list }}"
+
+        - name: Lightspeed - check the operator does not recreate the chatbot (2 minutes)
+          when: "'lightspeed_chatbot' in aigov_cluster_remove"
+          kubernetes.core.k8s_info:
+            kind: Deployment
+            namespace: "{{ aigov_aap_namespace }}"
+          register: aigov_ls_back
+          until: aigov_ls_back.resources | map(attribute='metadata.name') | select('search', 'lightspeed-chatbot') | list | length > 0
+          retries: 12
+          delay: 10
+          failed_when: false
+
         # Portal: the instance, then the namespace (with its claims)
         - name: Portal - delete Developer Hub instances
           when: "'aap_portal' in aigov_cluster_remove"
