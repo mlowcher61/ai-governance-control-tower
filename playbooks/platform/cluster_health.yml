@@ -1,0 +1,203 @@
+---
+# AI Governance - Check Cluster Health (read-only diagnostics)
+#
+# For AAP jobs that end in "Error" with "Unexpected empty line encountered during worker stream" or "unable to
+# retrieve container logs": AAP lost the job pod's log stream, which usually has a cluster cause. Reports, without
+# changing anything:
+#   * the OpenShift version and its recent update history (an update changes nodes, kubelet and CRI-O);
+#   * each node: Ready, DiskPressure, MemoryPressure, PIDPressure, kubelet and CRI-O versions;
+#   * each node's free disk on the node filesystem (container logs) and the image filesystem (kubelet stats summary);
+#   * warning events about nodes (disk, image or container garbage collection, evictions);
+#   * warning events and pods with restarts or kills in the AAP namespace (aigov_aap_namespace, where job pods run).
+# A section the credential may not read is reported as such, not failed.
+#
+# Credential: "OpenShift or Kubernetes API Bearer Token" (aigov_openshift_credential).
+# Artifacts: cluster_version, last_update, nodes, node_warnings, aap_warnings, aap_pod_problems.
+- name: AI Governance - check the cluster health
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    aigov_aap_namespace: aap
+    aigov_events_shown: 15
+    aigov_disk_warn_percent: 15
+    aigov_health: {}
+  tasks:
+    - name: Check the OpenShift credential
+      ansible.builtin.assert:
+        that: lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | length > 0
+        fail_msg: Attach the "OpenShift or Kubernetes API Bearer Token" credential.
+        quiet: true
+
+    - name: Cluster version and update history
+      block:
+        - name: Read the cluster version
+          kubernetes.core.k8s_info:
+            api_version: config.openshift.io/v1
+            kind: ClusterVersion
+            name: version
+          register: aigov_cv
+
+        - name: Keep the version and the last updates
+          vars:
+            aigov_status: "{{ (aigov_cv.resources | first | default({})).status | default({}) }}"
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {{ aigov_health | combine({
+                   'cluster_version': aigov_status.desired.version | default('unknown'),
+                   'last_update': (aigov_status.history | default([]))[:3]
+                     | map('dict2items') | map('selectattr', 'key', 'in', ['version', 'state', 'startedTime', 'completionTime'])
+                     | map('items2dict') | list}) }}
+      rescue:
+        - name: Note the cluster version could not be read
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {{ aigov_health | combine({'cluster_version': 'not readable: ' ~ (ansible_failed_result.msg | default('error'))[:150],
+                                         'last_update': []}) }}
+
+    - name: Nodes
+      block:
+        - name: Read the nodes
+          kubernetes.core.k8s_info:
+            kind: Node
+          register: aigov_nodes
+
+        # kubelet stats summary: the node filesystem holds container logs; the image filesystem holds images and
+        # container layers. Read through the API server's node proxy (needs nodes/proxy; reported when refused).
+        - name: Read each node's disk usage (kubelet stats summary)
+          ansible.builtin.uri:
+            url: "{{ lookup('ansible.builtin.env', 'K8S_AUTH_HOST') | regex_replace('/+$', '') }}/api/v1/nodes/{{ item.metadata.name }}/proxy/stats/summary"
+            headers:
+              Authorization: "Bearer {{ lookup('ansible.builtin.env', 'K8S_AUTH_API_KEY') }}"
+            validate_certs: "{{ lookup('ansible.builtin.env', 'K8S_AUTH_VERIFY_SSL') | default('false', true) | bool }}"
+            status_code: [200, 401, 403, 404, 500, 503]
+            timeout: 30
+          loop: "{{ aigov_nodes.resources }}"
+          loop_control:
+            label: "{{ item.metadata.name }}"
+          register: aigov_stats
+          no_log: true
+
+        - name: Summarize the nodes
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {%- set out = [] -%}
+              {%- for n in aigov_nodes.resources -%}
+              {%- set c = dict(n.status.conditions | default([]) | map(attribute='type') | zip(n.status.conditions | default([]) | map(attribute='status'))) -%}
+              {%- set st = (aigov_stats.results | selectattr('item.metadata.name', 'equalto', n.metadata.name) | first | default({})) -%}
+              {%- set fs = ((st.json | default({})).node | default({})).fs | default({}) -%}
+              {%- set ifs = (((st.json | default({})).node | default({})).runtime | default({})).imageFs | default({}) -%}
+              {%- set _ = out.append({
+                    'name': n.metadata.name,
+                    'roles': n.metadata.labels | default({}) | dict2items | map(attribute='key') | select('match', '^node-role.kubernetes.io/')
+                             | map('regex_replace', '^node-role.kubernetes.io/', '') | join(','),
+                    'ready': c.Ready | default('?'),
+                    'disk_pressure': c.DiskPressure | default('?'),
+                    'memory_pressure': c.MemoryPressure | default('?'),
+                    'pid_pressure': c.PIDPressure | default('?'),
+                    'kubelet': n.status.nodeInfo.kubeletVersion | default('?'),
+                    'runtime': n.status.nodeInfo.containerRuntimeVersion | default('?'),
+                    'node_fs_free_percent': ((100 * fs.availableBytes / fs.capacityBytes) | round(1))
+                                            if fs.capacityBytes | default(0) > 0
+                                            else ('stats not readable (HTTP ' ~ st.status | default('?') ~ ')'),
+                    'image_fs_free_percent': ((100 * ifs.availableBytes / ifs.capacityBytes) | round(1)) if ifs.capacityBytes | default(0) > 0 else 'n/a'}) -%}
+              {%- endfor -%}
+              {{ aigov_health | combine({'nodes': out}) }}
+      rescue:
+        - name: Note the nodes could not be read
+          ansible.builtin.set_fact:
+            aigov_health: "{{ aigov_health | combine({'nodes': [{'name': 'not readable: ' ~ (ansible_failed_result.msg | default('error'))[:150]}]}) }}"
+
+    - name: Warning events about nodes
+      block:
+        - name: Read the node events
+          kubernetes.core.k8s_info:
+            kind: Event
+            field_selectors:
+              - involvedObject.kind=Node
+              - type=Warning
+          register: aigov_node_events
+
+        - name: Keep the latest node warnings
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {%- set ev = [] -%}
+              {%- for e in aigov_node_events.resources -%}
+              {%- set _ = ev.append({'time': e.lastTimestamp or e.eventTime or e.firstTimestamp or '',
+                                     'node': e.involvedObject.name | default(''), 'reason': e.reason | default(''),
+                                     'count': e.count | default(1, true), 'message': (e.message | default('', true))[:200]}) -%}
+              {%- endfor -%}
+              {{ aigov_health | combine({'node_warnings': (ev | sort(attribute='time', reverse=true))[:aigov_events_shown | int]}) }}
+      rescue:
+        - name: Note the node events could not be read
+          ansible.builtin.set_fact:
+            aigov_health: "{{ aigov_health | combine({'node_warnings': ['not readable: ' ~ (ansible_failed_result.msg | default('error'))[:150]]}) }}"
+
+    - name: The AAP namespace (job pods)
+      block:
+        - name: Read the warning events in the AAP namespace
+          kubernetes.core.k8s_info:
+            kind: Event
+            namespace: "{{ aigov_aap_namespace }}"
+            field_selectors:
+              - type=Warning
+          register: aigov_aap_events
+
+        - name: Read the pods in the AAP namespace
+          kubernetes.core.k8s_info:
+            kind: Pod
+            namespace: "{{ aigov_aap_namespace }}"
+          register: aigov_aap_pods
+
+        - name: Keep the AAP warnings and the pods that restarted or were killed
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {%- set probs = [] -%}
+              {%- for p in aigov_aap_pods.resources -%}
+              {%- for cs in p.status.containerStatuses | default([])
+                    if cs.restartCount | default(0) > 0
+                       or (cs.lastState.terminated | default({})).reason | default('') in ['OOMKilled', 'Error'] -%}
+              {%- set _ = probs.append({'pod': p.metadata.name, 'container': cs.name, 'restarts': cs.restartCount | default(0),
+                                        'last_termination': (cs.lastState.terminated | default({})).reason | default(''),
+                                        'last_termination_at': (cs.lastState.terminated | default({})).finishedAt | default(''),
+                                        'phase': p.status.phase | default('?')}) -%}
+              {%- endfor -%}
+              {%- endfor -%}
+              {%- set ev = [] -%}
+              {%- for e in aigov_aap_events.resources -%}
+              {%- set _ = ev.append({'time': e.lastTimestamp or e.eventTime or e.firstTimestamp or '',
+                                     'object': e.involvedObject.name | default(''), 'reason': e.reason | default(''),
+                                     'count': e.count | default(1, true), 'message': (e.message | default('', true))[:200]}) -%}
+              {%- endfor -%}
+              {{ aigov_health | combine({'aap_warnings': (ev | sort(attribute='time', reverse=true))[:aigov_events_shown | int],
+                                         'aap_pod_problems': probs}) }}
+      rescue:
+        - name: Note the AAP namespace could not be read
+          ansible.builtin.set_fact:
+            aigov_health: >-
+              {{ aigov_health | combine({'aap_warnings': ['not readable: ' ~ (ansible_failed_result.msg | default('error'))[:150]],
+                                         'aap_pod_problems': []}) }}
+
+    - name: Show the cluster health report
+      ansible.builtin.debug:
+        msg:
+          cluster_version: "{{ aigov_health.cluster_version }}"
+          last_update: "{{ aigov_health.last_update }}"
+          nodes: "{{ aigov_health.nodes }}"
+          nodes_low_on_disk: >-
+            {{ aigov_health.nodes | selectattr('node_fs_free_percent', 'number') | selectattr('node_fs_free_percent', 'lt', aigov_disk_warn_percent | float)
+               | map(attribute='name') | list
+               + aigov_health.nodes | selectattr('image_fs_free_percent', 'number') | selectattr('image_fs_free_percent', 'lt', aigov_disk_warn_percent | float)
+               | map(attribute='name') | list }}
+          nodes_under_pressure: >-
+            {{ aigov_health.nodes | selectattr('disk_pressure', 'defined') | selectattr('disk_pressure', 'equalto', 'True') | map(attribute='name') | list
+               + aigov_health.nodes | selectattr('memory_pressure', 'defined') | selectattr('memory_pressure', 'equalto', 'True')
+               | map(attribute='name') | list }}
+          node_warnings: "{{ aigov_health.node_warnings | default([]) }}"
+          aap_warnings: "{{ aigov_health.aap_warnings | default([]) }}"
+          aap_pod_problems: "{{ aigov_health.aap_pod_problems | default([]) }}"
+
+    - name: Publish the cluster health
+      ansible.builtin.set_stats:
+        data: "{{ aigov_health }}"
+        per_host: false

@@ -539,6 +539,17 @@ aigov_remediation_templates:
 # T0.06: governance platform services on OpenShift. Needs an existing AAP credential of type
 # "OpenShift or Kubernetes API Bearer Token" (aigov_openshift_credential).
 aigov_platform_templates:
+  - name: AI Governance - Check Cluster Health
+    description: "Read-only: OpenShift version and updates, node pressure and free disk, node and AAP-namespace warnings, AAP pod restarts"
+    playbook: playbooks/platform/cluster_health.yml
+    credentials:
+      - "{{ aigov_openshift_credential }}"
+    ask_variables_on_launch: true
+    timeout: 600
+    extra_vars:
+      aigov_aap_namespace: aap
+    <<: *aigov_jt_defaults
+
   - name: AI Governance - Deploy Platform Services
     description: "T0.06 - deploy PostgreSQL, PostgREST, OPA and Grafana with NetworkPolicies into the governance namespace"
     playbook: playbooks/platform/deploy_services.yml
