@@ -1818,10 +1818,14 @@ scheduled (job 5272) and showed the cause:
   ("only found 0 bytes eligible to free");
 - AAP job pods are **evicted** (the errored jobs 5266 and 5270: "The node was low on resource: ephemeral-storage") or
   wait unschedulable behind the `disk-pressure` taint;
-- the AAP **Lightspeed chatbot** (`aap-lightspeed-chatbot-api`) is in an evict-and-recreate loop: 122 of the 130
-  failed pods in the `aap` namespace are its.
+- the AAP **Lightspeed chatbot** (`aap-lightspeed-chatbot-api`) is in an evict-and-recreate loop. It is a victim,
+  not the cause: it used 96 KiB when evicted, but reserves no disk, so the kubelet evicts it first.
 
-The fix is on the cluster (free disk on the node), not in this repository.
+The fix is on the cluster (free disk on the node), not in this repository. **Delete Failed Pods** (new housekeeping
+job, `playbooks/platform/delete_failed_pods.yml`) removed **764 failed pods** from the `aap` namespace (jobs 5279,
+which hit its 15-minute limit after 760, and 5285). Free disk rose from 17.9% to 20.8% (job 5290), still too close to
+the kubelet's threshold of about 16 GB on a filesystem of about 107 GB: evictions continued (job pods 5286 and 5288 at
+17:27 UTC). What fills the disk is not yet known.
 
 ---
 
