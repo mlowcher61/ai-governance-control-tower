@@ -106,7 +106,7 @@
 
 ### Act 5 — Decision (8:30–10:00)
 
-**Do:** Click **Remediate** on the finding. This links to WF-02 with the `finding_id`. Variant B: WF-02 has already been started by the event pipeline.
+**Do:** On Agent Detail, copy the IAM-001 finding's ID from the **finding ID (for WF-02)** column of *Policy results* (click the cell, then *Inspect value* to copy it). Tab B: open **AI Governance - WF-02 Closed-Loop Remediation**, click Run, and enter it as `finding_id`. Variant B: WF-02 has already been started by the event pipeline.
 
 **Show:** The WF-02 canvas: Get Context, Reassess, Remediation Authorization (OPA), AI Recommendation, Plan Remediation, then waiting at **Approval**.
 

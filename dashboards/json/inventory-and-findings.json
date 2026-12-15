@@ -882,7 +882,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT severity, agent_name AS agent, policy_id AS policy, finding_type AS type, age_days AS \"age (days)\", deterministic_explanation AS \"policy explanation\", coalesce(ai_headline, '-') AS \"AI explanation (advisory)\", agent_id FROM reporting.findings_open ORDER BY severity_rank, first_detected_at"
+          "rawSql": "SELECT severity, agent_name AS agent, policy_id AS policy, finding_id::text AS \"finding ID (for WF-02)\", finding_type AS type, age_days AS \"age (days)\", deterministic_explanation AS \"policy explanation\", coalesce(ai_headline, '-') AS \"AI explanation (advisory)\", agent_id FROM reporting.findings_open ORDER BY severity_rank, first_detected_at"
         }
       ],
       "fieldConfig": {
@@ -978,6 +978,22 @@
               {
                 "id": "unit",
                 "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "finding ID (for WF-02)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              },
+              {
+                "id": "custom.inspect",
+                "value": true
               }
             ]
           }

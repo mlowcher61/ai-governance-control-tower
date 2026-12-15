@@ -225,7 +225,8 @@ The configuration-as-code entry points are:
 12. **Closed-loop remediation (Stage 2).** Remediation is off in the committed settings. To demonstrate it, run
     **AI Governance - Publish Governance Policies** with `aigov_policy_profile: demo`; that allows remediation in the
     `aigov_aws_account_id` account only. Then start **AI Governance - WF-02 Closed-Loop Remediation** in automation
-    orchestrator with a `finding_id`. OPA decides whether and how to fix it. Changes that need a person stop at an
+    orchestrator with a `finding_id` (copy it from the **finding ID (for WF-02)** column on the *Inventory and Findings*
+    or *Agent Detail* dashboard). OPA decides whether and how to fix it. Changes that need a person stop at an
     **approval in AO**: approve or reject there, and the workflow records your decision. It then executes, verifies
     independently, and offers an approval-gated rollback if the fix did not work.
 13. **Continuous detection (Stage 3, optional):** run **AI Governance - Deploy AWS Event Plumbing** (needs a CloudTrail
@@ -274,7 +275,7 @@ The full script with talking points, and the event-driven Variant B, are in
      dashboards and the event path, and says what to fix. Run it until it reports `READY`.
 2. **During the demo:** start **AI Governance - WF-01 Governance Assessment** in automation orchestrator and show it run:
    discovery, policy evaluation, the AI explanations, and the summary. Then remediate `quick_helper_bot`'s IAM-001
-   finding with WF-02: approve in AO, and watch AAP execute and verify the fix.
+   finding with WF-02 (its finding ID is on Agent Detail): approve in AO, and watch AAP execute and verify the fix.
 3. **Show the result** in Grafana (**Executive Overview**, then **Agent Detail** for `quick_helper_bot`): 4 agents,
    1 compliant, 2 noncompliant, 1 unknown. `quick_helper_bot` is critical (risk 100) with 7 open findings, each with the policy's
    explanation and the AI's plain-language explanation.

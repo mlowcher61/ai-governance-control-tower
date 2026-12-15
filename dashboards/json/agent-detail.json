@@ -444,7 +444,7 @@
           "format": "table",
           "rawQuery": true,
           "editorMode": "code",
-          "rawSql": "SELECT policy_id AS policy, decision, severity, explanation AS \"policy explanation\", coalesce(ai_headline, '-') AS \"AI explanation (advisory)\", array_to_string(assumptions, ', ') AS assumptions, array_to_string(controls, ', ') AS controls FROM reporting.policy_results_latest WHERE agent_id = '$agent' ORDER BY CASE decision WHEN 'fail' THEN 1 WHEN 'unknown' THEN 2 WHEN 'pass' THEN 3 ELSE 4 END, policy_id"
+          "rawSql": "SELECT p.policy_id AS policy, coalesce(fo.finding_id::text, '-') AS \"finding ID (for WF-02)\", p.decision, p.severity, p.explanation AS \"policy explanation\", coalesce(p.ai_headline, '-') AS \"AI explanation (advisory)\", array_to_string(p.assumptions, ', ') AS assumptions, array_to_string(p.controls, ', ') AS controls FROM reporting.policy_results_latest p LEFT JOIN reporting.findings_open fo ON fo.agent_id = p.agent_id AND fo.policy_id = p.policy_id WHERE p.agent_id = '$agent' ORDER BY CASE p.decision WHEN 'fail' THEN 1 WHEN 'unknown' THEN 2 WHEN 'pass' THEN 3 ELSE 4 END, p.policy_id"
         }
       ],
       "fieldConfig": {
@@ -555,6 +555,22 @@
               {
                 "id": "unit",
                 "value": "dateTimeAsIso"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "finding ID (for WF-02)"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 320
+              },
+              {
+                "id": "custom.inspect",
+                "value": true
               }
             ]
           }
