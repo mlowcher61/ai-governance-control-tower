@@ -181,7 +181,7 @@ job fails with `NOT READY` when a required check fails: fix it and launch the jo
 
 Two items stay manual:
 
-13. The approver persona can log in to automation orchestrator, and its Approvals page is empty.
+13. The approver persona can log in to automation orchestrator, and no approval on its Approvals page is waiting for a decision (decided approvals stay listed as history).
 14. A fallback recording of a successful run is ready, in case the environment fails.
 
 ## 8. AI explanation quality checks

@@ -50,8 +50,9 @@
    and prints one line per check (`PASS`, `WARN` or `FAIL`) and a `TO DO` line for each problem. Fix every `FAIL` and
    launch it again until the job succeeds and reports `READY`.
 6. Check by hand the two things the job cannot: log in to AO as the **approver** persona (in a separate browser
-   profile) and open the Approvals page, which must be empty; and have the fallback recording ready.
-7. Open browser tabs:
+   profile) and open the Approvals page: no approval may be waiting for a decision (decided approvals stay listed as
+   history; filter on pending ones if the page offers it); and have the fallback recording ready.
+7. Open these pages in browser tabs, so you can switch between them during the demo:
    - (A) AWS console, Amazon Bedrock AgentCore → Runtimes list (Variant B: also IAM → Roles →
      `aigov-demo-payments-dispute-assistant`)
    - (B) AO workflows list
